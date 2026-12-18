@@ -215,13 +215,15 @@ device's firmware. Use **Reconfigure** to enter the router's current address. Th
 the MAC address, so it only applies to entries identified by MAC, which is the normal case.
 Entries for a router that never reported a MAC can't be verified.
 
-The entities use router icons. The integration ships its own icon in `brand/`: original
-artwork in GL.iNet's colours (a four-antenna router with an update arrow, not GL.iNet's logo),
-with a lighter variant for dark themes. Home Assistant 2026.3 and later show it on the
-integration page and in the firmware update dialog. Older versions only take logos from Home
-Assistant's [brands repository](https://github.com/home-assistant/brands), which has none for
-this integration: the integration page shows a generic placeholder, and the update dialog shows
-the router icon instead.
+The entities use Home Assistant's built-in icons, including a router icon for the firmware
+update entity. The integration ships its own icon in `brand/`: original artwork in GL.iNet's
+colours (a four-antenna router with an update arrow, not GL.iNet's logo), with a lighter
+variant for dark themes. Home Assistant 2026.3 and later show it on the integration page.
+Older versions only take logos from Home Assistant's
+[brands repository](https://github.com/home-assistant/brands), which has none for this
+integration, so the integration page shows a generic placeholder. The firmware entity
+deliberately doesn't use the brand icon: its update arrow would suggest an update is waiting
+even when the firmware is up to date.
 
 Your entity ids may differ, for example if you renamed the device. Look them up under
 **Settings → Devices & services → GL.iNet Firmware Monitor**.

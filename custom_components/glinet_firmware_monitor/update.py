@@ -10,7 +10,6 @@ from homeassistant.components.update import (
     UpdateEntity,
     UpdateEntityFeature,
 )
-from homeassistant.const import MAJOR_VERSION, MINOR_VERSION
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -20,9 +19,6 @@ from .coordinator import GlinetFirmwareConfigEntry, GlinetFirmwareCoordinator
 from .entity import GlinetFirmwareEntity
 
 PARALLEL_UPDATES = 0
-
-# First Home Assistant version that serves custom integrations' brand/ images.
-_LOCAL_BRANDS_VERSION = (2026, 3)
 
 
 async def async_setup_entry(
@@ -49,16 +45,15 @@ class GlinetFirmwareUpdate(GlinetFirmwareEntity, UpdateEntity):
 
     @property
     def entity_picture(self) -> str | None:
-        """The integration's brand icon, where Home Assistant can serve it.
+        """No picture, so the frontend shows the entity icon from icons.json.
 
-        From 2026.3 the default is the integration's own brand/icon.png, served
-        locally. Before that it is brands.home-assistant.io, which has no image
-        for this custom integration and shows an "icon not available"
-        placeholder, so there is no picture and the frontend shows the entity
-        icon instead.
+        Home Assistant's default for update entities is the integration's brand
+        icon (from 2026.3 the local brand/icon.png, before that a "not
+        available" placeholder from brands.home-assistant.io). The brand icon's
+        update arrow looks like an update is waiting even when the firmware is
+        up to date. UpdateEntity ignores _attr_entity_picture, hence the
+        override.
         """
-        if (MAJOR_VERSION, MINOR_VERSION) >= _LOCAL_BRANDS_VERSION:
-            return super().entity_picture
         return None
 
     @property
