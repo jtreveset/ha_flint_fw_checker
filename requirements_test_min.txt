@@ -1,0 +1,3 @@
+# Oldest supported Home Assistant (keep in sync with hacs.json "homeassistant").
+pytest-homeassistant-custom-component==0.13.210  # Home Assistant 2025.2.0
+libpass>=1.8.0,<2.0.0

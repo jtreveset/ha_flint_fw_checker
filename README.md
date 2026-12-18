@@ -39,8 +39,8 @@ Integration domain: `glinet_firmware_monitor` · Shown in Home Assistant as **GL
   SHA-256) and the time of the last successful check.
 - Checks once a day by default (configurable from 1 to 168 hours).
 - **Fails safe.** If the router or GL.iNet's server can't be reached, the entities become
-  *unavailable* instead of claiming you're up to date. It retries every hour until a check
-  succeeds.
+  *unavailable* instead of claiming you're up to date. After a failed scheduled check it retries
+  every hour until one succeeds.
 - Set up entirely from the UI. If the router password changes, Home Assistant asks you for the new
   one.
 - Independent of, and compatible with, the
@@ -69,7 +69,9 @@ Integration domain: `glinet_firmware_monitor` · Shown in Home Assistant as **GL
    marked `RELEASE` that are not partner builds. If GL.iNet re-publishes the same version with a
    newer build, it takes the newest build.
 3. **Compare.** Versions are compared numerically, so `4.11.0` is newer than `4.9.1`. If you run a
-   beta that is newer than the latest stable release, no update is reported.
+   beta that is newer than the latest stable release, no update is reported. Trailing zeros don't
+   matter (`4.11.5` equals `4.11.5.0`), and beta builds are ignored even when they share a version
+   number with a stable release.
 
 ## Requirements
 
@@ -81,7 +83,10 @@ Integration domain: `glinet_firmware_monitor` · Shown in Home Assistant as **GL
 
 ## Installation
 
-### Option A: HACS (recommended)
+### Option A: HACS
+
+HACS can only add repositories it can read. While this repository is private, use
+[Option B](#option-b-manual-copy).
 
 1. In HACS, open the menu **⋮ → Custom repositories**.
 2. Add `https://github.com/jtreveset/ha_flint_fw_checker` with type **Integration**.
@@ -137,7 +142,9 @@ docker restart homeassistant
 ```
 
 You don't need to rebuild the image. On first start, Home Assistant installs the integration's
-single Python dependency (`libpass`) into the persisted `/config/deps` folder.
+single Python dependency (`libpass`) from PyPI. In the Docker image it goes into the container's
+own Python environment, not into `/config`, so after you pull a new image Home Assistant
+reinstalls it on the next start. That start needs internet access.
 
 ## Configuration
 
@@ -150,15 +157,21 @@ single Python dependency (`libpass`) into the persisted `/config/deps` folder.
    | Router address | `192.168.8.1` | IP, hostname or URL (`https://192.168.8.1` also works). The `/rpc` path is added for you. |
    | Username | `root` | GL.iNet's admin user is always `root`. |
    | Admin password | | The password you use for the router's web admin panel. |
+   | Verify the router's HTTPS certificate | off | Leave off for GL.iNet's default self-signed certificate. Turn on only if your router has a certificate Home Assistant trusts. Ignored for `http://` addresses. |
 
-Before creating the entry, setup checks that it can log in. It also checks that GL.iNet publishes
-stable firmware for your model.
+Before creating the entry, setup checks that it can log in. It also checks that the router isn't
+already configured, and that GL.iNet publishes stable firmware for your model. The entry is
+identified by the router's MAC address, or by its address if the router doesn't report a MAC.
+
+If the router redirects `http://` to `https://`, enter the `https://` address. The integration
+never follows redirects (see [Privacy and security](#privacy-and-security)).
 
 ### Options
 
 Open the integration's entry and click **Configure** to change the **check interval**. It defaults
-to 24 hours and can be set from 1 to 168 hours. Checking more often than daily isn't useful,
-since GL.iNet releases stable firmware every few weeks.
+to 24 hours and can be set from 1 to 168 hours. The change applies immediately, without
+reloading the integration. Checking more often than daily isn't useful, since GL.iNet releases
+stable firmware every few weeks.
 
 ## Entities
 
@@ -172,7 +185,9 @@ entity ids:
 | `sensor.flint_2_latest_stable_firmware` *(diagnostic)* | e.g. `4.11.5` | `release_time`, `download_url`, `sha256` |
 | `sensor.flint_2_last_firmware_check` *(diagnostic)* | timestamp of the last successful check | |
 
-If a check fails, all of them become `unavailable` until the next successful check.
+If a check fails, all of them become `unavailable` until the next successful check. The same
+happens if a *different* router now answers at the configured address, for example after a
+DHCP change. The entities don't show another device's firmware.
 
 Your entity ids may differ, for example if you renamed the device. Look them up under
 **Settings → Devices & services → GL.iNet Firmware Monitor**.
@@ -183,17 +198,38 @@ Assistant shows these entities on the same device.
 ## Getting notified
 
 Even without an automation, Home Assistant lists pending updates under **Settings → Updates**. To
-get a push notification on your phone, add an automation (**Settings → Automations → Create →
-Edit in YAML**):
+get a push notification on your phone, the robust approach remembers which version you were
+last told about. You then get exactly one notification per new release, even across Home
+Assistant restarts and outages.
+
+1. Create a text helper: **Settings → Devices & services → Helpers → Create helper → Text**,
+   named `Flint 2 last notified firmware`. This creates
+   `input_text.flint_2_last_notified_firmware`.
+2. Add this automation (**Settings → Automations → Create → Edit in YAML**):
 
 ```yaml
 alias: Flint 2 - stable firmware available
 triggers:
+  # The update turns on...
   - trigger: state
     entity_id: update.flint_2_firmware
     to: "on"
-    # Avoid re-notifying after every Home Assistant restart.
-    not_from: ["unavailable", "unknown"]
+  # ...or an even newer release appears while one is already pending.
+  - trigger: state
+    entity_id: update.flint_2_firmware
+    attribute: latest_version
+  # ...plus a daily catch-up, e.g. for an update already pending when you created this.
+  - trigger: time
+    at: "10:00:00"
+conditions:
+  - condition: state
+    entity_id: update.flint_2_firmware
+    state: "on"
+  # Only once per version (survives restarts and outages).
+  - condition: template
+    value_template: >
+      {{ state_attr('update.flint_2_firmware', 'latest_version')
+         != states('input_text.flint_2_last_notified_firmware') }}
 actions:
   - action: notify.mobile_app_your_phone   # or notify.notify
     data:
@@ -204,10 +240,27 @@ actions:
         (installed: {{ state_attr('update.flint_2_firmware', 'installed_version') }}).
       data:
         url: "{{ state_attr('update.flint_2_firmware', 'release_url') }}"
-mode: single
+  - action: input_text.set_value
+    target:
+      entity_id: input_text.flint_2_last_notified_firmware
+    data:
+      value: "{{ state_attr('update.flint_2_firmware', 'latest_version') }}"
+mode: queued
 ```
 
-If you'd rather see it in the Home Assistant UI, replace the action with:
+How it behaves:
+
+| Situation | Notified? |
+| --- | --- |
+| A new stable release comes out | Yes, once |
+| An update is already pending when you install the integration | Yes, as soon as the first check reports it |
+| An update is already pending when you create the automation | Yes, at the next 10:00 at the latest |
+| The release is found on the first successful check after an outage | Yes |
+| An even newer release comes out before you upgraded | Yes, for the newer version |
+| Home Assistant restarts while an update is pending | No (already notified) |
+| You **Skip** the version in the update dialog | No more notifications until a newer version |
+
+If you'd rather see it in the Home Assistant UI, replace the notify action with:
 
 ```yaml
   - action: persistent_notification.create
@@ -217,14 +270,6 @@ If you'd rather see it in the Home Assistant UI, replace the action with:
       message: >
         Stable firmware {{ state_attr('update.flint_2_firmware', 'latest_version') }} is available.
 ```
-
-Notes:
-
-- With `not_from`, the automation won't fire for an update that was **already pending when you
-  installed the integration**, because the entity starts out `unknown`. That update still shows
-  under **Settings → Updates**.
-- If you **skip** a version in the update dialog, the entity turns `off` until a newer version
-  comes out.
 
 ## Updating and uninstalling
 
@@ -241,10 +286,18 @@ Notes:
 | *The router rejected the username or password* | Use `root` and the admin panel password. After several failed attempts GL.iNet blocks logins for a while; wait a few minutes. |
 | *The device did not answer like a GL.iNet router on firmware 4.x* | The address points at something else, or the router runs firmware 3.x, which isn't supported. |
 | *GL.iNet's firmware server could not be reached* | Home Assistant has no internet access, or DNS/firewall blocks `firmware-api.gl-inet.com`. |
+| *GL.iNet's firmware server sent an unexpected response* | GL.iNet's API changed or had a temporary problem. Try again later; if it persists, open an issue. |
 | *GL.iNet publishes no stable firmware for this router model* | GL.iNet's API doesn't list stable builds for your model id. Please open an issue with the model shown in your router's admin panel. |
+| *A different router now answers at the configured address* (re-authentication) | The address now leads to another device. Remove the entry and add the router again with its current address. |
 
-If entities are **unavailable**, the last check failed; the log says why. The integration retries
-every hour.
+If entities are **unavailable**, the last check failed, and the log says why. After a failed
+scheduled check the integration retries every hour. Two exceptions:
+
+- If the very first check when Home Assistant starts fails, Home Assistant retries setting up the
+  integration on its own schedule.
+- If the router rejects the password, polling stops, and Home Assistant shows a
+  *re-authentication* prompt under **Settings → Devices & services**. It doesn't keep retrying,
+  because GL.iNet locks out clients after repeated failed logins.
 
 To see more detail, enable debug logging, either from the integration page (**⋮ → Enable debug
 logging**) or in `configuration.yaml`:
@@ -266,8 +319,15 @@ Each check then logs the model, the installed version and the latest stable vers
 - Your router password is stored in Home Assistant's config entry storage, like any other
   integration's credentials. It is only sent to your router, as the hashed challenge-response
   login the router's API requires.
-- The router uses a self-signed HTTPS certificate, so certificate verification is turned off for
-  the router connection only. The connection to GL.iNet's API is verified normally.
+- GL.iNet routers use a self-signed HTTPS certificate, so certificate verification for the router
+  connection is **off by default**. Turn on *Verify the router's HTTPS certificate* if yours has
+  a trusted certificate. The connection to GL.iNet's API is always verified.
+- With `http://`, or `https://` without verification, someone who can intercept traffic on your
+  network could impersonate the router. Because the login is challenge-response, they still
+  wouldn't learn your password, but they could see a short-lived session. Use the integration on
+  a network you trust, the same as the router's own web admin panel.
+- The integration never follows HTTP redirects, from the router or from GL.iNet's API. A
+  redirect can't send the login or session to another server.
 - The integration only reads. It calls no endpoint that changes router state, apart from logging
   its own session out.
 
@@ -283,6 +343,10 @@ Each check then logs the model, the installed version and the latest stable vers
 - **Same-version re-spins.** GL.iNet sometimes re-publishes a version with a new build (for
   example `4.11.3` *release1* → *release2*). Only version numbers are compared, so a re-spin
   doesn't trigger a notification.
+- **One comparison rule.** The same numeric rule (trailing zeros ignored) picks the latest cloud
+  release and decides whether the update entity is on, so they can't disagree.
+- **Router identity.** When the router reports its MAC address, every check confirms the same
+  router still answers at the configured address, and so does re-authentication.
 - **Not affiliated with GL.iNet.** The router's local API v4 isn't publicly documented by GL.iNet.
   This integration uses the same calls as the open-source projects above. A future firmware could
   change them.
@@ -293,7 +357,7 @@ Requires Python 3.13.
 
 ```bash
 python3.13 -m venv .venv
-.venv/bin/pip install -r requirements_test.txt ruff
+.venv/bin/pip install -r requirements_test.txt ruff   # latest tested Home Assistant
 .venv/bin/pytest                    # run the test suite
 .venv/bin/ruff check . && .venv/bin/ruff format --check .
 ```
@@ -315,12 +379,16 @@ tests/
   test_init.py                 setup, entity states, failure and retry behaviour
 ```
 
+To test against the oldest supported Home Assistant, use `requirements_test_min.txt` in a
+separate virtualenv. CI runs both.
+
 The tests use
 [pytest-homeassistant-custom-component](https://github.com/MatthewFlamm/pytest-homeassistant-custom-component),
 so they run without a real router or Home Assistant install.
 
-CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs three GitHub Actions jobs:
-ruff lint/format, pytest, and Home Assistant's `hassfest` validation. They run on every push to
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs these GitHub Actions jobs:
+ruff lint/format, pytest on the oldest supported (2025.2.0) and latest tested Home Assistant,
+and Home Assistant's `hassfest` validation. They run on every push to
 the default branch and on every pull request that targets it. The workflow can also be started
 by hand from the **Actions** tab.
 
