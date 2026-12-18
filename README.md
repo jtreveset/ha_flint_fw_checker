@@ -1,1 +1,1 @@
-# ha_flint_fw_checker
+# Home Assistant Flint Firmware checker
