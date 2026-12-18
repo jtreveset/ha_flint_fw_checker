@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import timedelta
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 from pytest_homeassistant_custom_component.common import (
@@ -18,6 +18,8 @@ from homeassistant.const import (
     CONF_PASSWORD,
     CONF_URL,
     CONF_USERNAME,
+    MAJOR_VERSION,
+    MINOR_VERSION,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
@@ -65,9 +67,13 @@ async def test_setup_update_available(
     assert state.attributes["latest_version"] == "4.11.5"
     assert state.attributes["release_url"] == "https://dl.gl-inet.com/router/mt6000/stable"
     assert state.attributes["device_class"] == "firmware"
-    # No brands.home-assistant.io picture (there is none for this integration),
-    # so the frontend shows the icon from icons.json instead of a placeholder.
-    assert "entity_picture" not in state.attributes
+    if (MAJOR_VERSION, MINOR_VERSION) >= (2026, 3):
+        # Served locally from the integration's brand/ folder.
+        assert state.attributes["entity_picture"] == f"/api/brands/integration/{DOMAIN}/icon.png"
+    else:
+        # No brands.home-assistant.io picture (there is none for this
+        # integration), so the frontend shows the icon from icons.json.
+        assert "entity_picture" not in state.attributes
 
     assert hass.states.get(INSTALLED).state == "4.11.4"
     latest = hass.states.get(LATEST)
@@ -343,3 +349,31 @@ async def test_icons_are_loaded(
     icons = (await async_get_icons(hass, "entity", integrations=[DOMAIN]))[DOMAIN]
     assert icons["update"]["firmware"]["default"] == "mdi:router-wireless"
     assert icons["sensor"]["installed_firmware"]["default"] == "mdi:chip"
+
+
+def test_brand_icons() -> None:
+    """The integration's own icons, as Home Assistant 2026.3+ expects them."""
+    from pathlib import Path  # noqa: PLC0415
+
+    from PIL import Image  # noqa: PLC0415
+
+    brand = Path(__file__).parents[1] / "custom_components" / DOMAIN / "brand"
+    for prefix in ("", "dark_"):
+        for name, size in ((f"{prefix}icon.png", 256), (f"{prefix}icon@2x.png", 512)):
+            with Image.open(brand / name) as image:
+                assert image.format == "PNG"
+                assert image.size == (size, size)
+                assert image.mode == "RGBA"
+                # A transparent background around opaque artwork.
+                assert image.getextrema()[3] == (0, 255)
+
+
+async def test_update_picture_uses_local_brand_when_served(
+    hass: HomeAssistant, mock_router: AsyncMock, mock_cloud: AsyncMock
+) -> None:
+    """From HA 2026.3 the update entity keeps Home Assistant's brand picture."""
+    with patch("custom_components.glinet_firmware_monitor.update._LOCAL_BRANDS_VERSION", (0, 0)):
+        await _setup(hass)
+    picture = hass.states.get(UPDATE).attributes["entity_picture"]
+    # Whatever Home Assistant's default is (on 2026.3+ the local brand/ icon).
+    assert picture.endswith(f"/{DOMAIN}/icon.png")
