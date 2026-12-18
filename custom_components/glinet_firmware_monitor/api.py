@@ -2,8 +2,10 @@
 
 This module deliberately does not depend on gli4py: the existing GL.iNet
 integration pins an exact gli4py pre-release, and requiring a different
-version here could break it. We only need three RPC calls (challenge,
-login, system.get_info), so they are implemented directly on aiohttp.
+version here could break it. We only need four RPC calls (challenge, login,
+system.get_info, logout), so they are implemented directly on aiohttp.
+
+It has no Home Assistant imports so it can be tested on its own.
 """
 
 from __future__ import annotations
@@ -24,12 +26,16 @@ STABLE_STAGE = "RELEASE"
 ROUTER_TIMEOUT = aiohttp.ClientTimeout(total=15)
 CLOUD_TIMEOUT = aiohttp.ClientTimeout(total=30)
 
-# JSON-RPC error codes returned by GL.iNet firmware 4.x.
-_ERR_NOT_LOGGED_IN = -1
-_ERR_ACCESS_DENIED = -32000
+# JSON-RPC error codes returned by GL.iNet firmware 4.x. Both mean "access
+# denied": during challenge/login that is a credential problem, afterwards it
+# is a session/permission problem.
+_ACCESS_DENIED_CODES = frozenset({-1, -32000})
+_LOGIN_METHODS = frozenset({"challenge", "login"})
 
 _VERSION_RE = re.compile(r"^\d+(?:\.\d+)*$")
 _LEADING_VERSION_RE = re.compile(r"\d+(?:\.\d+)+")
+_MODEL_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+_MAX_MESSAGE = 120
 
 
 class GlinetError(Exception):
@@ -41,7 +47,11 @@ class CannotConnect(GlinetError):
 
 
 class InvalidAuth(GlinetError):
-    """The router rejected the credentials."""
+    """The router rejected the credentials during login."""
+
+
+class SessionError(GlinetError):
+    """The router rejected a call after a successful login (transient)."""
 
 
 class InvalidResponse(GlinetError):
@@ -74,21 +84,53 @@ class FirmwareRelease:
     compile_time: int | None
 
 
+def version_key(version: str) -> tuple[int, ...]:
+    """Comparison key for a numeric firmware version.
+
+    Trailing zero components are ignored, so "4.11.5" == "4.11.5.0". Used both
+    to pick the latest cloud release and by the update entity, so the two
+    always agree.
+    """
+    parts = [int(part) for part in version.split(".")]
+    while len(parts) > 1 and parts[-1] == 0:
+        parts.pop()
+    return tuple(parts)
+
+
+def normalize_mac(value: Any) -> str | None:
+    """Return a MAC as lower-case aa:bb:cc:dd:ee:ff, or None if it isn't one."""
+    if not isinstance(value, str):
+        return None
+    digits = re.sub(r"[^0-9a-fA-F]", "", value)
+    if len(digits) != 12 or len(re.sub(r"[:\-.\s]", "", value)) != 12:
+        return None
+    digits = digits.lower()
+    return ":".join(digits[i : i + 2] for i in range(0, 12, 2))
+
+
 def build_rpc_url(host: str) -> str:
     """Normalise user input (IP, hostname or URL) to the router's RPC endpoint.
 
     "192.168.8.1"              -> "http://192.168.8.1/rpc"
     "https://router.lan/"      -> "https://router.lan/rpc"
-    "http://192.168.8.1/rpc"   -> unchanged
+    "http://[fd00::1]:8080"    -> "http://[fd00::1]:8080/rpc"
+
+    Raises ValueError for anything that is not a plain http(s) address,
+    including embedded credentials (user:pass@host) and invalid ports.
     """
     value = host.strip()
-    if not value:
-        raise ValueError("empty host")
+    if not value or any(ch.isspace() for ch in value):
+        raise ValueError("invalid router address")
     if "://" not in value:
         value = f"http://{value}"
     parts = urlsplit(value)
     if parts.scheme not in ("http", "https") or not parts.hostname:
-        raise ValueError(f"invalid router address: {host!r}")
+        raise ValueError("invalid router address")
+    if parts.username is not None or parts.password is not None or "@" in parts.netloc:
+        raise ValueError("credentials in the address are not allowed")
+    if parts.query or parts.fragment:
+        raise ValueError("query strings are not allowed")
+    _ = parts.port  # raises ValueError for a non-numeric or out-of-range port
     path = parts.path.rstrip("/")
     if not path.endswith("/rpc"):
         path = f"{path}/rpc"
@@ -108,20 +150,24 @@ def compute_login_hash(
 
     The router hands out the salt and algorithm of the stored Unix crypt
     password; the client re-derives that crypt string and hashes it together
-    with the username and a one-time nonce.
+    with the username and a one-time nonce. The password itself never leaves
+    Home Assistant.
     """
     # Imported lazily: passlib builds its handler registry on first import,
     # and this function always runs in an executor thread.
     from passlib.hash import md5_crypt, sha256_crypt, sha512_crypt  # noqa: PLC0415
 
-    if alg == 1:
-        crypted = md5_crypt.using(salt=salt).hash(password)
-    elif alg == 5:
-        crypted = sha256_crypt.using(salt=salt, rounds=5000).hash(password)
-    elif alg == 6:
-        crypted = sha512_crypt.using(salt=salt, rounds=5000).hash(password)
-    else:
-        raise InvalidResponse(f"router requested unsupported crypt algorithm {alg}")
+    try:
+        if alg == 1:
+            crypted = md5_crypt.using(salt=salt).hash(password)
+        elif alg == 5:
+            crypted = sha256_crypt.using(salt=salt, rounds=5000).hash(password)
+        elif alg == 6:
+            crypted = sha512_crypt.using(salt=salt, rounds=5000).hash(password)
+        else:
+            raise InvalidResponse(f"router requested unsupported crypt algorithm {alg}")
+    except (ValueError, TypeError) as err:
+        raise InvalidResponse("router sent an unusable login salt") from err
 
     data = f"{username}:{crypted}:{nonce}".encode()
     if hash_method == "md5":
@@ -130,7 +176,12 @@ def compute_login_hash(
         return hashlib.sha256(data).hexdigest()
     if hash_method == "sha512":
         return hashlib.sha512(data).hexdigest()
-    raise InvalidResponse(f"router requested unsupported hash method {hash_method}")
+    raise InvalidResponse("router requested an unsupported hash method")
+
+
+def _short(value: Any) -> str:
+    text = str(value)
+    return text if len(text) <= _MAX_MESSAGE else f"{text[:_MAX_MESSAGE]}…"
 
 
 class GlinetRouterClient:
@@ -152,8 +203,17 @@ class GlinetRouterClient:
     async def _rpc(self, method: str, params: Any) -> Any:
         payload = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
         try:
-            async with self._session.post(self._url, json=payload, timeout=ROUTER_TIMEOUT) as resp:
-                if resp.status >= 400:
+            # Never follow redirects: a 307/308 would re-send the login hash or
+            # session id to wherever the redirect points.
+            async with self._session.post(
+                self._url, json=payload, timeout=ROUTER_TIMEOUT, allow_redirects=False
+            ) as resp:
+                if 300 <= resp.status < 400:
+                    raise CannotConnect(
+                        f"router answered with a redirect (HTTP {resp.status}); "
+                        "enter the address it redirects to (e.g. https://…)"
+                    )
+                if not 200 <= resp.status < 300:
                     raise CannotConnect(f"router returned HTTP {resp.status}")
                 try:
                     body = await resp.json(content_type=None)
@@ -162,30 +222,38 @@ class GlinetRouterClient:
                         "router did not return JSON; is this a GL.iNet router running firmware 4.x?"
                     ) from err
         except (aiohttp.ClientError, TimeoutError) as err:
-            raise CannotConnect(f"cannot reach router at {self._url}: {err}") from err
+            raise CannotConnect(f"cannot reach router: {_short(err)}") from err
 
         if not isinstance(body, dict):
-            raise InvalidResponse(f"unexpected JSON-RPC response: {body!r}")
+            raise InvalidResponse(f"{method}: response is not a JSON-RPC object")
         if "error" in body:
-            error = body["error"] or {}
+            error = body["error"]
+            if not isinstance(error, dict):
+                raise InvalidResponse(f"{method}: malformed JSON-RPC error")
             code = error.get("code")
-            message = error.get("message", "")
-            if code in (_ERR_NOT_LOGGED_IN, _ERR_ACCESS_DENIED):
-                raise InvalidAuth(f"{method}: {message or 'access denied'}")
-            raise InvalidResponse(f"{method}: error {code} {message}".strip())
+            message = _short(error.get("message") or "")
+            if code in _ACCESS_DENIED_CODES:
+                if method in _LOGIN_METHODS:
+                    raise InvalidAuth(f"{method}: {message or 'access denied'}")
+                raise SessionError(f"{method}: {message or 'access denied'} ({code})")
+            raise InvalidResponse(f"{method}: error {_short(code)} {message}".strip())
         if "result" not in body:
-            raise InvalidResponse(f"unexpected JSON-RPC response: {body!r}")
+            raise InvalidResponse(f"{method}: response has no result")
         return body["result"]
 
     async def _login(self) -> str:
         challenge = await self._rpc("challenge", {"username": self._username})
+        if not isinstance(challenge, dict):
+            raise InvalidResponse("malformed login challenge")
         try:
             alg = int(challenge["alg"])
-            salt = str(challenge["salt"])
-            nonce = str(challenge["nonce"])
-            hash_method = str(challenge.get("hash-method", "md5"))
+            salt = challenge["salt"]
+            nonce = challenge["nonce"]
+            hash_method = challenge.get("hash-method", "md5")
         except (KeyError, TypeError, ValueError) as err:
-            raise InvalidResponse(f"unexpected login challenge: {challenge!r}") from err
+            raise InvalidResponse("malformed login challenge") from err
+        if not all(isinstance(v, str) and v for v in (salt, nonce, hash_method)):
+            raise InvalidResponse("malformed login challenge")
 
         login_hash = await asyncio.get_running_loop().run_in_executor(
             None,
@@ -200,12 +268,13 @@ class GlinetRouterClient:
         )
         result = await self._rpc("login", {"username": self._username, "hash": login_hash})
         sid = result.get("sid") if isinstance(result, dict) else None
-        if not sid:
-            raise InvalidAuth("router did not return a session id")
-        return str(sid)
+        if not isinstance(sid, str) or not sid:
+            raise InvalidResponse("router accepted the login but returned no session")
+        return sid
 
     async def _logout(self, sid: str) -> None:
-        # Sessions expire on their own; failing to log out is harmless.
+        # Sessions expire on their own; failing to log out is harmless and
+        # must not mask the result (or the real error) of the call itself.
         with contextlib.suppress(GlinetError):
             await self._rpc("logout", {"sid": sid})
 
@@ -218,29 +287,49 @@ class GlinetRouterClient:
             await self._logout(sid)
 
         if not isinstance(info, dict):
-            raise InvalidResponse(f"unexpected system info: {info!r}")
+            raise InvalidResponse("malformed system info")
         model = info.get("model")
         version = info.get("firmware_version")
-        if not model or not version:
+        if not isinstance(model, str) or not isinstance(version, str):
             raise InvalidResponse("router did not report its model and firmware version")
+        model = model.strip().lower()
+        if not _MODEL_RE.match(model):
+            raise InvalidResponse(f"unrecognised router model {_short(model)!r}")
         # Keep only the numeric part ("4.11.5"), matching the cloud API's format.
         # A suffix such as "-release1" would otherwise sort as a pre-release of
         # 4.11.5 and cause a false "update available".
-        numeric = _LEADING_VERSION_RE.match(str(version).strip().lstrip("vV"))
+        numeric = _LEADING_VERSION_RE.match(version.strip().lstrip("vV"))
         if not numeric:
-            raise InvalidResponse(f"unrecognised firmware version {version!r}")
-        mac = info.get("mac")
+            raise InvalidResponse(f"unrecognised firmware version {_short(version)!r}")
         firmware_type = info.get("firmware_type")
         return RouterInfo(
-            model=str(model).strip().lower(),
+            model=model,
             firmware_version=numeric.group(0),
-            firmware_type=str(firmware_type) if firmware_type else None,
-            mac=str(mac).lower() if mac else None,
+            firmware_type=firmware_type if isinstance(firmware_type, str) else None,
+            mac=normalize_mac(info.get("mac")),
         )
 
 
-def _version_key(version: str) -> tuple[int, ...]:
-    return tuple(int(part) for part in version.split("."))
+def _str_or_none(value: Any) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+def _best_download(entry: dict[str, Any]) -> tuple[dict[str, Any], int]:
+    """The newest download of a release entry, with its compile time (0 if unknown)."""
+    downloads = entry.get("download")
+    if isinstance(downloads, dict):
+        downloads = [downloads]
+    if not isinstance(downloads, list):
+        return {}, 0
+    best: tuple[dict[str, Any], int] = ({}, 0)
+    for item in downloads:
+        if not isinstance(item, dict):
+            continue
+        ctime = item.get("compile_time")
+        ctime = ctime if isinstance(ctime, int) and not isinstance(ctime, bool) else 0
+        if not best[0] or ctime > best[1]:
+            best = (item, ctime)
+    return best
 
 
 def select_latest_stable(payload: Any, model: str) -> FirmwareRelease:
@@ -248,15 +337,16 @@ def select_latest_stable(payload: Any, model: str) -> FirmwareRelease:
 
     The API lists every build for the model: stable (``stage == "RELEASE"``),
     beta (``TESTING``), nightly (``SNAPSHOT``) and partner builds such as the
-    ExpressVPN edition (``partner`` set). Only plain stable builds count.
+    ExpressVPN edition (``partner`` set). Only plain stable builds count, so a
+    beta with the same or a higher version number never triggers an update.
     """
     if not isinstance(payload, dict) or payload.get("code") != 0:
-        raise InvalidResponse(f"firmware API returned an error: {payload!r:.200}")
+        raise InvalidResponse("firmware API returned an error")
     entries = payload.get("info")
     if not isinstance(entries, list):
         raise InvalidResponse("firmware API response has no 'info' list")
 
-    candidates: list[tuple[tuple[int, ...], int, dict[str, Any]]] = []
+    candidates: list[tuple[tuple[int, ...], int, dict[str, Any], dict[str, Any]]] = []
     for entry in entries:
         if not isinstance(entry, dict):
             continue
@@ -267,52 +357,39 @@ def select_latest_stable(payload: Any, model: str) -> FirmwareRelease:
         version = entry.get("version")
         if not isinstance(version, str) or not _VERSION_RE.match(version.strip()):
             continue
-        candidates.append((_version_key(version.strip()), _compile_time(entry) or 0, entry))
+        download, ctime = _best_download(entry)
+        candidates.append((version_key(version.strip()), ctime, entry, download))
 
     if not candidates:
         raise NoStableFirmware(f"no stable firmware listed for model {model!r}")
 
     # Highest version wins; for re-spins of the same version, the newest build.
-    _, compile_time, best = max(candidates, key=lambda c: (c[0], c[1]))
-    download = _first_download(best)
+    _, compile_time, best, download = max(candidates, key=lambda c: (c[0], c[1]))
     return FirmwareRelease(
         version=best["version"].strip(),
-        release_time=best.get("release_time"),
-        release_notes=best.get("release_note") or None,
-        download_url=download.get("link"),
-        sha256=download.get("sha256"),
+        release_time=_str_or_none(best.get("release_time")),
+        release_notes=_str_or_none(best.get("release_note")),
+        download_url=_str_or_none(download.get("link")),
+        sha256=_str_or_none(download.get("sha256")),
         compile_time=compile_time or None,
     )
-
-
-def _first_download(entry: dict[str, Any]) -> dict[str, Any]:
-    downloads = entry.get("download")
-    if isinstance(downloads, dict):
-        return downloads
-    if isinstance(downloads, list):
-        for item in downloads:
-            if isinstance(item, dict):
-                return item
-    return {}
-
-
-def _compile_time(entry: dict[str, Any]) -> int | None:
-    value = _first_download(entry).get("compile_time")
-    return value if isinstance(value, int) else None
 
 
 async def async_get_latest_stable(session: aiohttp.ClientSession, model: str) -> FirmwareRelease:
     """Fetch the newest stable firmware for ``model`` from GL.iNet's cloud API."""
     try:
         async with session.get(
-            CLOUD_API_URL, params={"model": model}, timeout=CLOUD_TIMEOUT
+            CLOUD_API_URL,
+            params={"model": model},
+            timeout=CLOUD_TIMEOUT,
+            allow_redirects=False,
         ) as resp:
-            if resp.status >= 400:
+            if not 200 <= resp.status < 300:
                 raise CannotConnect(f"firmware API returned HTTP {resp.status}")
             try:
                 payload = await resp.json(content_type=None)
             except (aiohttp.ContentTypeError, ValueError) as err:
                 raise InvalidResponse("firmware API did not return JSON") from err
     except (aiohttp.ClientError, TimeoutError) as err:
-        raise CannotConnect(f"cannot reach GL.iNet firmware API: {err}") from err
+        raise CannotConnect(f"cannot reach GL.iNet firmware API: {_short(err)}") from err
     return select_latest_stable(payload, model)
