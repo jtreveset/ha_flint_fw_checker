@@ -65,6 +65,9 @@ async def test_setup_update_available(
     assert state.attributes["latest_version"] == "4.11.5"
     assert state.attributes["release_url"] == "https://dl.gl-inet.com/router/mt6000/stable"
     assert state.attributes["device_class"] == "firmware"
+    # No brands.home-assistant.io picture (there is none for this integration),
+    # so the frontend shows the icon from icons.json instead of a placeholder.
+    assert "entity_picture" not in state.attributes
 
     assert hass.states.get(INSTALLED).state == "4.11.4"
     latest = hass.states.get(LATEST)
@@ -328,3 +331,15 @@ async def test_entry_without_mac_keeps_entities_across_reconfigure(
     # Same entity (and history), now reading from the new address.
     assert er.async_get(hass).async_get(UPDATE).id == registry_entry.id
     assert hass.states.get(UPDATE).state == STATE_ON
+
+
+async def test_icons_are_loaded(
+    hass: HomeAssistant, mock_router: AsyncMock, mock_cloud: AsyncMock
+) -> None:
+    """icons.json is valid and provides the icons the frontend shows."""
+    from homeassistant.helpers.icon import async_get_icons  # noqa: PLC0415
+
+    await _setup(hass)
+    icons = (await async_get_icons(hass, "entity", integrations=[DOMAIN]))[DOMAIN]
+    assert icons["update"]["firmware"]["default"] == "mdi:router-wireless"
+    assert icons["sensor"]["installed_firmware"]["default"] == "mdi:chip"

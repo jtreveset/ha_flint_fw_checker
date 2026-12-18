@@ -44,6 +44,16 @@ class GlinetFirmwareUpdate(GlinetFirmwareEntity, UpdateEntity):
         self._attr_title = "GL.iNet firmware (stable)"
 
     @property
+    def entity_picture(self) -> str | None:
+        """No picture, so the frontend shows the entity icon instead.
+
+        Update entities default to the integration's image on
+        brands.home-assistant.io, which has none for this custom integration
+        and shows an "icon not available" placeholder.
+        """
+        return None
+
+    @property
     def installed_version(self) -> str:
         """Firmware version installed on the router."""
         return self.coordinator.data.router.firmware_version

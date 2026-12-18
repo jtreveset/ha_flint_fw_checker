@@ -209,6 +209,10 @@ device's firmware. Use **Reconfigure** to enter the router's current address. Th
 the MAC address, so it only applies to entries identified by MAC, which is the normal case.
 Entries for a router that never reported a MAC can't be verified.
 
+The entities use router icons. The integration has no logo in Home Assistant's
+[brands repository](https://github.com/home-assistant/brands), so the integration page shows a
+generic placeholder instead of a logo.
+
 Your entity ids may differ, for example if you renamed the device. Look them up under
 **Settings → Devices & services → GL.iNet Firmware Monitor**.
 
@@ -416,6 +420,7 @@ custom_components/glinet_firmware_monitor/
   update.py        the firmware update entity
   sensor.py        diagnostic sensors
   entity.py        shared device info
+  icons.json       entity icons
 tests/
   fixtures/cloud_mt6000.json   trimmed real response of GL.iNet's firmware API
   test_api.py                  parser, login hash, fake-router client tests
