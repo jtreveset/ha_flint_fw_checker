@@ -2,40 +2,61 @@
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock
+from collections.abc import Generator
+from dataclasses import replace
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from homeassistant.config_entries import SOURCE_USER
-from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_URL, CONF_USERNAME
+from homeassistant.const import (
+    CONF_HOST,
+    CONF_PASSWORD,
+    CONF_URL,
+    CONF_USERNAME,
+    CONF_VERIFY_SSL,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
+import custom_components.glinet_firmware_monitor as integration
 from custom_components.glinet_firmware_monitor.api import (
     CannotConnect,
     InvalidAuth,
     InvalidResponse,
     NoStableFirmware,
+    SessionError,
 )
 from custom_components.glinet_firmware_monitor.const import (
     CONF_SCAN_INTERVAL_HOURS,
     DOMAIN,
 )
 
-from .conftest import ROUTER_MAC, ROUTER_URL
+from .conftest import ROUTER_MAC, ROUTER_URL, router_info
 
 USER_INPUT = {CONF_HOST: "192.168.8.1", CONF_USERNAME: "root", CONF_PASSWORD: "pw"}
+ENTRY_DATA = {
+    CONF_URL: ROUTER_URL,
+    CONF_USERNAME: "root",
+    CONF_PASSWORD: "pw",
+    CONF_VERIFY_SSL: False,
+}
 
 
 def _entry(**kwargs) -> MockConfigEntry:
     return MockConfigEntry(
-        domain=DOMAIN,
-        unique_id=ROUTER_MAC,
-        title="Flint 2",
-        data={CONF_URL: ROUTER_URL, CONF_USERNAME: "root", CONF_PASSWORD: "pw"},
-        **kwargs,
+        domain=DOMAIN, unique_id=ROUTER_MAC, title="Flint 2", data=dict(ENTRY_DATA), **kwargs
     )
+
+
+@pytest.fixture
+def setup_spy() -> Generator[AsyncMock]:
+    """Count how often the entry is set up (i.e. loaded or reloaded)."""
+    with patch.object(
+        integration, "async_setup_entry", AsyncMock(wraps=integration.async_setup_entry)
+    ) as spy:
+        yield spy
 
 
 async def test_user_flow(
@@ -47,11 +68,32 @@ async def test_user_flow(
     result = await hass.config_entries.flow.async_configure(result["flow_id"], USER_INPUT)
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "Flint 2"
-    assert result["data"] == {CONF_URL: ROUTER_URL, CONF_USERNAME: "root", CONF_PASSWORD: "pw"}
+    assert result["data"] == ENTRY_DATA
     assert result["result"].unique_id == ROUTER_MAC
     # Validated against the cloud with the model the router reported
     # (and once more when the new entry is set up).
     assert mock_cloud.await_args_list[0].args[1] == "mt6000"
+
+
+async def test_user_flow_verify_ssl(
+    hass: HomeAssistant, mock_router: AsyncMock, mock_cloud: AsyncMock
+) -> None:
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {**USER_INPUT, CONF_HOST: "https://192.168.8.1", CONF_VERIFY_SSL: True}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_URL] == "https://192.168.8.1/rpc"
+    assert result["data"][CONF_VERIFY_SSL] is True
+
+
+async def test_user_flow_without_mac_uses_url(
+    hass: HomeAssistant, mock_router: AsyncMock, mock_cloud: AsyncMock
+) -> None:
+    mock_router.return_value = replace(router_info(), mac=None)
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], USER_INPUT)
+    assert result["result"].unique_id == ROUTER_URL
 
 
 @pytest.mark.parametrize(
@@ -60,9 +102,12 @@ async def test_user_flow(
         (InvalidAuth("nope"), None, "invalid_auth"),
         (CannotConnect("down"), None, "cannot_connect"),
         (InvalidResponse("html"), None, "invalid_response"),
+        (SessionError("denied"), None, "invalid_response"),
         (RuntimeError("boom"), None, "unknown"),
         (None, CannotConnect("no internet"), "cloud_unreachable"),
         (None, NoStableFirmware("bogus"), "unsupported_model"),
+        (None, InvalidResponse("garbage"), "cloud_invalid_response"),
+        (None, RuntimeError("boom"), "unknown"),
     ],
 )
 async def test_user_flow_errors(
@@ -87,32 +132,43 @@ async def test_user_flow_errors(
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
+@pytest.mark.parametrize("host", ["ftp://router", "root:pw@192.168.8.1", "192.168.8.1:abc"])
 async def test_user_flow_invalid_host(
-    hass: HomeAssistant, mock_router: AsyncMock, mock_cloud: AsyncMock
+    hass: HomeAssistant, mock_router: AsyncMock, mock_cloud: AsyncMock, host: str
 ) -> None:
     result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {**USER_INPUT, CONF_HOST: "ftp://router"}
+        result["flow_id"], {**USER_INPUT, CONF_HOST: host}
     )
     assert result["errors"] == {CONF_HOST: "invalid_host"}
     mock_router.assert_not_awaited()
 
 
-async def test_user_flow_already_configured(
+async def test_user_flow_already_configured_changes_nothing(
     hass: HomeAssistant, mock_router: AsyncMock, mock_cloud: AsyncMock
 ) -> None:
-    _entry().add_to_hass(hass)
+    """Adding the same router via another address must not rewrite the entry."""
+    entry = _entry()
+    entry.add_to_hass(hass)
     result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], USER_INPUT)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {**USER_INPUT, CONF_HOST: "10.0.0.1", CONF_PASSWORD: "other"}
+    )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
+    assert dict(entry.data) == ENTRY_DATA
+    mock_cloud.assert_not_awaited()
 
 
-async def test_reauth_flow(
-    hass: HomeAssistant, mock_router: AsyncMock, mock_cloud: AsyncMock
+async def test_reauth_flow_reloads_once(
+    hass: HomeAssistant, mock_router: AsyncMock, mock_cloud: AsyncMock, setup_spy: AsyncMock
 ) -> None:
     entry = _entry()
     entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert setup_spy.await_count == 1
+
     result = await entry.start_reauth_flow(hass)
     assert result["step_id"] == "reauth_confirm"
 
@@ -130,10 +186,41 @@ async def test_reauth_flow(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reauth_successful"
     assert entry.data[CONF_PASSWORD] == "new"
+    assert setup_spy.await_count == 2  # exactly one reload
 
 
-async def test_options_flow(
+async def test_reauth_does_not_need_the_cloud(
     hass: HomeAssistant, mock_router: AsyncMock, mock_cloud: AsyncMock
+) -> None:
+    entry = _entry()
+    entry.add_to_hass(hass)
+    mock_cloud.side_effect = CannotConnect("GL.iNet down")
+    result = await entry.start_reauth_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PASSWORD: "new"}
+    )
+    await hass.async_block_till_done()
+    assert result["reason"] == "reauth_successful"
+    assert entry.data[CONF_PASSWORD] == "new"
+
+
+async def test_reauth_rejects_different_router(
+    hass: HomeAssistant, mock_router: AsyncMock, mock_cloud: AsyncMock
+) -> None:
+    entry = _entry()
+    entry.add_to_hass(hass)
+    mock_router.return_value = replace(router_info(), mac="94:83:c4:99:99:99")
+    result = await entry.start_reauth_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PASSWORD: "new"}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "wrong_router"
+    assert entry.data[CONF_PASSWORD] == "pw"
+
+
+async def test_options_flow_applies_live_without_reload(
+    hass: HomeAssistant, mock_router: AsyncMock, mock_cloud: AsyncMock, setup_spy: AsyncMock
 ) -> None:
     entry = _entry()
     entry.add_to_hass(hass)
@@ -149,3 +236,4 @@ async def test_options_flow(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert entry.options == {CONF_SCAN_INTERVAL_HOURS: 12}
     assert entry.runtime_data.update_interval.total_seconds() == 12 * 3600
+    assert setup_spy.await_count == 1

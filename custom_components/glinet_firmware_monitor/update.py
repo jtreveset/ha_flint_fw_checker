@@ -11,8 +11,9 @@ from homeassistant.components.update import (
     UpdateEntityFeature,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
+from .api import version_key
 from .const import firmware_download_page
 from .coordinator import GlinetFirmwareConfigEntry, GlinetFirmwareCoordinator
 from .entity import GlinetFirmwareEntity
@@ -23,7 +24,7 @@ PARALLEL_UPDATES = 0
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: GlinetFirmwareConfigEntry,
-    async_add_entities: AddConfigEntryEntitiesCallback,
+    async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up the firmware update entity."""
     async_add_entities([GlinetFirmwareUpdate(entry.runtime_data)])
@@ -51,6 +52,10 @@ class GlinetFirmwareUpdate(GlinetFirmwareEntity, UpdateEntity):
     def latest_version(self) -> str:
         """Newest stable firmware published by GL.iNet."""
         return self.coordinator.data.latest.version
+
+    def version_is_newer(self, latest_version: str, installed_version: str) -> bool:
+        """Compare with the same numeric rule used to pick the latest release."""
+        return version_key(latest_version) > version_key(installed_version)
 
     async def async_release_notes(self) -> str | None:
         """Release notes (HTML from GL.iNet, which the frontend renders)."""

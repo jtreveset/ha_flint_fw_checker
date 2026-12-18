@@ -9,6 +9,8 @@ CONF_SCAN_INTERVAL_HOURS: Final = "scan_interval_hours"
 
 DEFAULT_HOST: Final = "192.168.8.1"
 DEFAULT_USERNAME: Final = "root"
+# GL.iNet routers use a self-signed certificate for HTTPS.
+DEFAULT_VERIFY_SSL: Final = False
 DEFAULT_SCAN_INTERVAL_HOURS: Final = 24
 MIN_SCAN_INTERVAL_HOURS: Final = 1
 MAX_SCAN_INTERVAL_HOURS: Final = 168

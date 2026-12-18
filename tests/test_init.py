@@ -25,7 +25,11 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
-from custom_components.glinet_firmware_monitor.api import CannotConnect, InvalidAuth
+from custom_components.glinet_firmware_monitor.api import (
+    CannotConnect,
+    InvalidAuth,
+    SessionError,
+)
 from custom_components.glinet_firmware_monitor.const import DOMAIN
 
 from .conftest import ROUTER_MAC, ROUTER_URL, router_info
@@ -72,6 +76,8 @@ async def test_setup_update_available(
     assert device.name == "Flint 2"
     assert device.model == "MT6000"
     assert (dr.CONNECTION_NETWORK_MAC, ROUTER_MAC) in device.connections
+    # No sw_version: it would go stale and could clobber another integration's.
+    assert device.sw_version is None
 
     # Diagnostic entities have the right category.
     ent_reg = er.async_get(hass)
@@ -175,3 +181,45 @@ async def test_unload(hass: HomeAssistant, mock_router: AsyncMock, mock_cloud: A
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
     assert entry.state is ConfigEntryState.NOT_LOADED
+
+
+async def test_zero_padded_version_is_not_an_update(
+    hass: HomeAssistant, mock_router: AsyncMock, mock_cloud: AsyncMock
+) -> None:
+    mock_router.return_value = router_info("4.11.5.0")
+    await _setup(hass)
+    assert hass.states.get(UPDATE).state == STATE_OFF
+
+
+async def test_different_router_at_address_goes_unavailable(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_router: AsyncMock,
+    mock_cloud: AsyncMock,
+) -> None:
+    """If DHCP/DNS now points at another GL.iNet device, don't report its firmware."""
+    entry = await _setup(hass)
+    mock_router.return_value = replace(router_info("4.11.5"), mac="94:83:c4:99:99:99")
+    freezer.tick(timedelta(hours=24))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(UPDATE).state == STATE_UNAVAILABLE
+    assert entry.runtime_data.update_interval == timedelta(hours=1)
+    assert entry.state is ConfigEntryState.LOADED
+
+
+async def test_session_error_retries_without_reauth(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_router: AsyncMock,
+    mock_cloud: AsyncMock,
+) -> None:
+    """A rejected call after a good login must not ask for the password again."""
+    entry = await _setup(hass)
+    mock_router.side_effect = SessionError("call: Access denied (-1)")
+    freezer.tick(timedelta(hours=24))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(UPDATE).state == STATE_UNAVAILABLE
+    assert entry.runtime_data.update_interval == timedelta(hours=1)
+    assert not hass.config_entries.flow.async_progress()

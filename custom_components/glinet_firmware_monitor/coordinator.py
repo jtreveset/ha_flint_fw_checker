@@ -21,6 +21,7 @@ from .api import (
     InvalidAuth,
     RouterInfo,
     async_get_latest_stable,
+    normalize_mac,
 )
 from .const import (
     CONF_SCAN_INTERVAL_HOURS,
@@ -43,6 +44,11 @@ class FirmwareData:
     checked_at: datetime
 
 
+def interval_from_options(entry: ConfigEntry) -> timedelta:
+    """The configured (normal) check interval."""
+    return timedelta(hours=entry.options.get(CONF_SCAN_INTERVAL_HOURS, DEFAULT_SCAN_INTERVAL_HOURS))
+
+
 class GlinetFirmwareCoordinator(DataUpdateCoordinator[FirmwareData]):
     """Fetch the installed and the latest stable firmware once per interval."""
 
@@ -56,9 +62,7 @@ class GlinetFirmwareCoordinator(DataUpdateCoordinator[FirmwareData]):
         cloud_session: aiohttp.ClientSession,
     ) -> None:
         """Initialise the coordinator."""
-        self._normal_interval = timedelta(
-            hours=entry.options.get(CONF_SCAN_INTERVAL_HOURS, DEFAULT_SCAN_INTERVAL_HOURS)
-        )
+        self._normal_interval = interval_from_options(entry)
         super().__init__(
             hass,
             _LOGGER,
@@ -68,6 +72,18 @@ class GlinetFirmwareCoordinator(DataUpdateCoordinator[FirmwareData]):
         )
         self._router = router
         self._cloud_session = cloud_session
+        # Entries are keyed by the router's MAC when it reports one; otherwise
+        # by URL, and then the router's identity cannot be checked.
+        self._expected_mac = normalize_mac(entry.unique_id)
+
+    async def async_set_normal_interval(self, interval: timedelta) -> None:
+        """Apply a new check interval without reloading the entry."""
+        if interval == self._normal_interval:
+            return
+        self._normal_interval = interval
+        self.update_interval = interval
+        # Refresh now so the next check is scheduled with the new interval.
+        await self.async_request_refresh()
 
     async def _async_update_data(self) -> FirmwareData:
         try:
@@ -79,6 +95,15 @@ class GlinetFirmwareCoordinator(DataUpdateCoordinator[FirmwareData]):
         except GlinetError as err:
             self._retry_soon()
             raise UpdateFailed(f"Could not read firmware from router: {err}") from err
+
+        if self._expected_mac and router.mac and router.mac != self._expected_mac:
+            # The address now leads to a different GL.iNet device (DHCP/DNS
+            # change). Don't report someone else's firmware as this router's.
+            self._retry_soon()
+            raise UpdateFailed(
+                f"A different router (MAC {router.mac}) answers at the configured "
+                f"address; expected {self._expected_mac}. Update the router address."
+            )
 
         try:
             latest = await async_get_latest_stable(self._cloud_session, router.model)

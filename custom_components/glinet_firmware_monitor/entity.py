@@ -28,5 +28,6 @@ class GlinetFirmwareEntity(CoordinatorEntity[GlinetFirmwareCoordinator]):
             manufacturer=MANUFACTURER,
             model=router.model.upper(),
             name=model_display_name(router.model),
-            sw_version=router.firmware_version,
+            # No sw_version: it would go stale between reloads and could overwrite
+            # what another integration reports for the same (merged) device.
         )

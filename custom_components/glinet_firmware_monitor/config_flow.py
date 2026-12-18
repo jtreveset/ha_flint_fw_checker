@@ -14,7 +14,13 @@ from homeassistant.config_entries import (
     ConfigFlowResult,
     OptionsFlow,
 )
-from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_URL, CONF_USERNAME
+from homeassistant.const import (
+    CONF_HOST,
+    CONF_PASSWORD,
+    CONF_URL,
+    CONF_USERNAME,
+    CONF_VERIFY_SSL,
+)
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
@@ -33,14 +39,17 @@ from .api import (
     InvalidResponse,
     NoStableFirmware,
     RouterInfo,
+    SessionError,
     async_get_latest_stable,
     build_rpc_url,
+    normalize_mac,
 )
 from .const import (
     CONF_SCAN_INTERVAL_HOURS,
     DEFAULT_HOST,
     DEFAULT_SCAN_INTERVAL_HOURS,
     DEFAULT_USERNAME,
+    DEFAULT_VERIFY_SSL,
     DOMAIN,
     MAX_SCAN_INTERVAL_HOURS,
     MIN_SCAN_INTERVAL_HOURS,
@@ -52,30 +61,42 @@ _LOGGER = logging.getLogger(__name__)
 _PASSWORD_SELECTOR = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
 
 
-async def _async_validate(
-    hass: HomeAssistant, url: str, username: str, password: str
-) -> tuple[RouterInfo, dict[str, str]]:
-    """Log in to the router and check GL.iNet publishes firmware for it.
-
-    Returns the router info (when the login worked) and a form-errors dict.
-    """
-    router: RouterInfo | None = None
+async def _async_check_router(
+    hass: HomeAssistant, url: str, username: str, password: str, verify_ssl: bool
+) -> tuple[RouterInfo | None, str | None]:
+    """Log in to the router. Returns (router info, form error key)."""
     try:
-        router = await create_router_client(hass, url, username, password).async_get_router_info()
-        await async_get_latest_stable(async_get_clientsession(hass), router.model)
+        router = await create_router_client(
+            hass, url, username, password, verify_ssl
+        ).async_get_router_info()
     except InvalidAuth:
-        return router, {"base": "invalid_auth"}
-    except NoStableFirmware:
-        return router, {"base": "unsupported_model"}
+        return None, "invalid_auth"
     except CannotConnect:
-        return router, {"base": "cannot_connect" if router is None else "cloud_unreachable"}
-    except InvalidResponse:
-        _LOGGER.debug("Unexpected response while validating %s", url, exc_info=True)
-        return router, {"base": "invalid_response"}
+        return None, "cannot_connect"
+    except (InvalidResponse, SessionError):
+        _LOGGER.debug("Unexpected router response while validating %s", url, exc_info=True)
+        return None, "invalid_response"
     except Exception:
         _LOGGER.exception("Unexpected error while validating %s", url)
-        return router, {"base": "unknown"}
-    return router, {}
+        return None, "unknown"
+    return router, None
+
+
+async def _async_check_cloud(hass: HomeAssistant, model: str) -> str | None:
+    """Check GL.iNet publishes stable firmware for the model. Returns a form error key."""
+    try:
+        await async_get_latest_stable(async_get_clientsession(hass), model)
+    except NoStableFirmware:
+        return "unsupported_model"
+    except CannotConnect:
+        return "cloud_unreachable"
+    except InvalidResponse:
+        _LOGGER.debug("Unexpected firmware API response for %s", model, exc_info=True)
+        return "cloud_invalid_response"
+    except Exception:
+        _LOGGER.exception("Unexpected error querying the firmware API for %s", model)
+        return "unknown"
+    return None
 
 
 class GlinetFirmwareConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -87,28 +108,37 @@ class GlinetFirmwareConfigFlow(ConfigFlow, domain=DOMAIN):
         """Ask for the router address and credentials."""
         errors: dict[str, str] = {}
         if user_input is not None:
+            verify_ssl = user_input.get(CONF_VERIFY_SSL, DEFAULT_VERIFY_SSL)
             try:
                 url = build_rpc_url(user_input[CONF_HOST])
             except ValueError:
                 errors[CONF_HOST] = "invalid_host"
             else:
-                router, errors = await _async_validate(
+                router, error = await _async_check_router(
                     self.hass,
                     url,
                     user_input[CONF_USERNAME],
                     user_input[CONF_PASSWORD],
+                    verify_ssl,
                 )
-                if not errors:
+                if router is not None:
+                    # Prefer the hardware identity; the URL is only a fallback.
                     await self.async_set_unique_id(router.mac or url)
-                    self._abort_if_unique_id_configured(updates={CONF_URL: url})
+                    # Adding the same router again is a no-op: it must not
+                    # silently rewrite the existing entry's address.
+                    self._abort_if_unique_id_configured()
+                    error = await _async_check_cloud(self.hass, router.model)
+                if error is None and router is not None:
                     return self.async_create_entry(
                         title=model_display_name(router.model),
                         data={
                             CONF_URL: url,
                             CONF_USERNAME: user_input[CONF_USERNAME],
                             CONF_PASSWORD: user_input[CONF_PASSWORD],
+                            CONF_VERIFY_SSL: verify_ssl,
                         },
                     )
+                errors["base"] = error or "unknown"
 
         defaults = user_input or {}
         schema = vol.Schema(
@@ -119,6 +149,10 @@ class GlinetFirmwareConfigFlow(ConfigFlow, domain=DOMAIN):
                     default=defaults.get(CONF_USERNAME, DEFAULT_USERNAME),
                 ): str,
                 vol.Required(CONF_PASSWORD): _PASSWORD_SELECTOR,
+                vol.Required(
+                    CONF_VERIFY_SSL,
+                    default=defaults.get(CONF_VERIFY_SSL, DEFAULT_VERIFY_SSL),
+                ): bool,
             }
         )
         return self.async_show_form(step_id="user", data_schema=schema, errors=errors)
@@ -130,20 +164,31 @@ class GlinetFirmwareConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_reauth_confirm(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Ask for the new password."""
+        """Ask for the new password.
+
+        Only the router is checked: a GL.iNet cloud outage must not prevent
+        saving a corrected password.
+        """
         entry = self._get_reauth_entry()
         errors: dict[str, str] = {}
         if user_input is not None:
-            _, errors = await _async_validate(
+            router, error = await _async_check_router(
                 self.hass,
                 entry.data[CONF_URL],
                 entry.data[CONF_USERNAME],
                 user_input[CONF_PASSWORD],
+                entry.data.get(CONF_VERIFY_SSL, DEFAULT_VERIFY_SSL),
             )
-            if not errors:
+            if router is not None:
+                expected_mac = normalize_mac(entry.unique_id)
+                if expected_mac and router.mac and router.mac != expected_mac:
+                    # The address now leads to a different router; storing a
+                    # password that works there would mix up two devices.
+                    return self.async_abort(reason="wrong_router")
                 return self.async_update_reload_and_abort(
                     entry, data_updates={CONF_PASSWORD: user_input[CONF_PASSWORD]}
                 )
+            errors["base"] = error or "unknown"
 
         return self.async_show_form(
             step_id="reauth_confirm",

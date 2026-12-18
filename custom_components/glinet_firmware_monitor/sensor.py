@@ -14,7 +14,7 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .coordinator import FirmwareData, GlinetFirmwareConfigEntry, GlinetFirmwareCoordinator
 from .entity import GlinetFirmwareEntity
@@ -62,7 +62,7 @@ SENSORS: tuple[GlinetFirmwareSensorDescription, ...] = (
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: GlinetFirmwareConfigEntry,
-    async_add_entities: AddConfigEntryEntitiesCallback,
+    async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up the firmware sensors."""
     coordinator = entry.runtime_data
