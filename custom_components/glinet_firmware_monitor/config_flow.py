@@ -102,6 +102,25 @@ async def _async_check_cloud(hass: HomeAssistant, model: str) -> str | None:
     return None
 
 
+def _identity_error(entry: ConfigEntry, router: RouterInfo) -> str | None:
+    """Check the router is the one the entry belongs to.
+
+    Entries keyed by MAC (the normal case) require the router to report that
+    same MAC. Entries for a router that never reported one can't be checked.
+    """
+    expected_mac = normalize_mac(entry.unique_id)
+    if expected_mac is None or router.mac == expected_mac:
+        return None
+    if router.mac is None:
+        return "cannot_verify_router"
+    return "wrong_router"
+
+
+def _host_from_url(url: str) -> str:
+    """The address to show for a stored RPC URL (the /rpc path is implied)."""
+    return url.removesuffix("/rpc")
+
+
 class GlinetFirmwareConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow."""
 
@@ -183,14 +202,11 @@ class GlinetFirmwareConfigFlow(ConfigFlow, domain=DOMAIN):
                 entry.data.get(CONF_VERIFY_SSL, DEFAULT_VERIFY_SSL),
             )
             if router is not None:
-                expected_mac = normalize_mac(entry.unique_id)
-                if expected_mac and router.mac != expected_mac:
+                if identity_error := _identity_error(entry, router):
                     # The address now leads to a different (or unidentifiable)
                     # router; storing a password that works there would mix up
-                    # two devices.
-                    if router.mac is None:
-                        return self.async_abort(reason="cannot_verify_router")
-                    return self.async_abort(reason="wrong_router")
+                    # two devices. Reconfigure is the way to a new address.
+                    return self.async_abort(reason=identity_error)
                 return self.async_update_reload_and_abort(
                     entry, data_updates={CONF_PASSWORD: user_input[CONF_PASSWORD]}
                 )
@@ -199,6 +215,73 @@ class GlinetFirmwareConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_show_form(
             step_id="reauth_confirm",
             data_schema=vol.Schema({vol.Required(CONF_PASSWORD): _PASSWORD_SELECTOR}),
+            description_placeholders={"url": entry.data[CONF_URL]},
+            errors=errors,
+        )
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Change the router address, credentials or certificate check.
+
+        The entry keeps its identity, so the router at the new address must be
+        the same router. As in reauth, only the router is checked.
+        """
+        entry = self._get_reconfigure_entry()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            verify_ssl = user_input.get(CONF_VERIFY_SSL, DEFAULT_VERIFY_SSL)
+            # The stored password is never shown; leaving the field empty keeps it.
+            password = user_input.get(CONF_PASSWORD) or entry.data[CONF_PASSWORD]
+            try:
+                url = build_rpc_url(user_input[CONF_HOST])
+            except ValueError:
+                errors[CONF_HOST] = "invalid_host"
+            else:
+                router, error = await _async_check_router(
+                    self.hass, url, user_input[CONF_USERNAME], password, verify_ssl
+                )
+                if router is not None:
+                    error = _identity_error(entry, router)
+                if router is not None and error is None:
+                    if normalize_mac(entry.unique_id) is None:
+                        # An entry keyed by address keeps its unique id (entity
+                        # and device ids derive from it), but must not end up
+                        # monitoring a router another entry already covers.
+                        identity = router.mac or url
+                        for other in self._async_current_entries():
+                            if other.entry_id != entry.entry_id and other.unique_id == identity:
+                                return self.async_abort(reason="already_configured")
+                    return self.async_update_reload_and_abort(
+                        entry,
+                        data_updates={
+                            CONF_URL: url,
+                            CONF_USERNAME: user_input[CONF_USERNAME],
+                            CONF_PASSWORD: password,
+                            CONF_VERIFY_SSL: verify_ssl,
+                        },
+                    )
+                errors["base"] = error or "unknown"
+
+        defaults = user_input or {
+            CONF_HOST: _host_from_url(entry.data[CONF_URL]),
+            CONF_USERNAME: entry.data[CONF_USERNAME],
+            CONF_VERIFY_SSL: entry.data.get(CONF_VERIFY_SSL, DEFAULT_VERIFY_SSL),
+        }
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_HOST, default=defaults[CONF_HOST]): str,
+                vol.Required(CONF_USERNAME, default=defaults[CONF_USERNAME]): str,
+                vol.Optional(CONF_PASSWORD): _PASSWORD_SELECTOR,
+                vol.Required(
+                    CONF_VERIFY_SSL,
+                    default=defaults.get(CONF_VERIFY_SSL, DEFAULT_VERIFY_SSL),
+                ): bool,
+            }
+        )
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=schema,
             description_placeholders={"url": entry.data[CONF_URL]},
             errors=errors,
         )

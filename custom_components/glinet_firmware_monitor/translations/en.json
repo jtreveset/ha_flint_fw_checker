@@ -22,10 +22,27 @@
         "data": {
           "password": "Admin password"
         }
+      },
+      "reconfigure": {
+        "title": "Change the router connection",
+        "description": "Currently connecting to {url}. The router at the new address must be this same router; to monitor a different router, add it as a new entry.",
+        "data": {
+          "host": "Router address",
+          "username": "Username",
+          "password": "Admin password",
+          "verify_ssl": "Verify the router's HTTPS certificate"
+        },
+        "data_description": {
+          "host": "IP address, hostname or URL of the router, e.g. 192.168.8.1 or https://192.168.8.1",
+          "username": "Usually root",
+          "password": "Leave empty to keep the current password.",
+          "verify_ssl": "Leave off for GL.iNet's default self-signed certificate. Turn on only if the router uses a certificate Home Assistant trusts. Has no effect for http:// addresses."
+        }
       }
     },
     "error": {
       "cannot_connect": "Cannot reach the router. Check the address (if the router redirects to https://, enter the https:// address).",
+      "cannot_verify_router": "The router at this address did not report its MAC address, so it can't be confirmed to be the configured router.",
       "cloud_invalid_response": "Logged in to the router, but GL.iNet's firmware server sent an unexpected response. Try again later.",
       "cloud_unreachable": "Logged in to the router, but GL.iNet's firmware server could not be reached. Check Home Assistant's internet access and try again.",
       "invalid_auth": "The router rejected the username or password.",
@@ -33,13 +50,15 @@
       "invalid_response": "The device did not answer like a GL.iNet router on firmware 4.x.",
       "login_blocked": "The router is temporarily blocking logins after too many failed attempts. Wait about 5 minutes and try again.",
       "unknown": "Unexpected error; see the Home Assistant log.",
-      "unsupported_model": "GL.iNet publishes no stable firmware for this router model."
+      "unsupported_model": "GL.iNet publishes no stable firmware for this router model.",
+      "wrong_router": "A different router answers at this address. Enter the address of the router this entry belongs to, or add the other router as a new entry."
     },
     "abort": {
       "already_configured": "This router is already configured.",
       "cannot_verify_router": "The router at the configured address did not report its MAC address, so it can't be confirmed to be this router. The password was not changed.",
       "reauth_successful": "Password updated.",
-      "wrong_router": "A different router now answers at the configured address. Remove this entry and add the router again with its new address."
+      "reconfigure_successful": "Router connection updated.",
+      "wrong_router": "A different router now answers at the configured address. The password was not changed. Use Reconfigure on this entry to enter the router's current address."
     }
   },
   "options": {

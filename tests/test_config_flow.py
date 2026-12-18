@@ -254,3 +254,197 @@ async def test_options_flow_applies_live_without_reload(
     assert entry.options == {CONF_SCAN_INTERVAL_HOURS: 12}
     assert entry.runtime_data.update_interval.total_seconds() == 12 * 3600
     assert setup_spy.await_count == 1
+
+
+RECONFIGURE_INPUT = {
+    CONF_HOST: "https://10.0.0.1",
+    CONF_USERNAME: "root",
+    CONF_PASSWORD: "new",
+    CONF_VERIFY_SSL: True,
+}
+
+
+async def test_reconfigure_flow(
+    hass: HomeAssistant, mock_router: AsyncMock, mock_cloud: AsyncMock, setup_spy: AsyncMock
+) -> None:
+    entry = _entry()
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert setup_spy.await_count == 1
+
+    result = await entry.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reconfigure"
+    # Prefilled with the current settings, never with the password.
+    defaults = {
+        str(key): key.default() for key in result["data_schema"].schema if callable(key.default)
+    }
+    assert defaults == {
+        CONF_HOST: "http://192.168.8.1",
+        CONF_USERNAME: "root",
+        CONF_VERIFY_SSL: False,
+    }
+
+    mock_router.reset_mock()
+    with patch(
+        "custom_components.glinet_firmware_monitor.config_flow.create_router_client",
+        wraps=integration.create_router_client,
+    ) as create_client:
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], RECONFIGURE_INPUT
+        )
+        await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    # Validated against the new address with the new settings.
+    assert create_client.call_args_list[0].args[1:] == (
+        "https://10.0.0.1/rpc",
+        "root",
+        "new",
+        True,
+    )
+    assert dict(entry.data) == {
+        CONF_URL: "https://10.0.0.1/rpc",
+        CONF_USERNAME: "root",
+        CONF_PASSWORD: "new",
+        CONF_VERIFY_SSL: True,
+    }
+    assert entry.unique_id == ROUTER_MAC  # identity (and entity ids) unchanged
+    assert setup_spy.await_count == 2  # exactly one reload
+
+
+async def test_reconfigure_empty_password_keeps_current(
+    hass: HomeAssistant, mock_router: AsyncMock, mock_cloud: AsyncMock
+) -> None:
+    entry = _entry()
+    entry.add_to_hass(hass)
+    result = await entry.start_reconfigure_flow(hass)
+    user_input = {k: v for k, v in RECONFIGURE_INPUT.items() if k != CONF_PASSWORD}
+    with patch(
+        "custom_components.glinet_firmware_monitor.config_flow.create_router_client",
+        wraps=integration.create_router_client,
+    ) as create_client:
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], user_input)
+        await hass.async_block_till_done()
+    assert result["reason"] == "reconfigure_successful"
+    assert create_client.call_args_list[0].args[3] == "pw"
+    assert entry.data[CONF_PASSWORD] == "pw"
+    assert entry.data[CONF_URL] == "https://10.0.0.1/rpc"
+
+
+async def test_reconfigure_does_not_need_the_cloud(
+    hass: HomeAssistant, mock_router: AsyncMock, mock_cloud: AsyncMock
+) -> None:
+    entry = _entry()
+    entry.add_to_hass(hass)
+    mock_cloud.side_effect = CannotConnect("GL.iNet down")
+    result = await entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], RECONFIGURE_INPUT)
+    await hass.async_block_till_done()
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data[CONF_URL] == "https://10.0.0.1/rpc"
+
+
+@pytest.mark.parametrize(
+    ("router_result", "expected"),
+    [
+        (InvalidAuth("nope"), "invalid_auth"),
+        (LoginBlocked("too many"), "login_blocked"),
+        (CannotConnect("down"), "cannot_connect"),
+        (InvalidResponse("html"), "invalid_response"),
+        (RuntimeError("boom"), "unknown"),
+        (replace(router_info(), mac="94:83:c4:99:99:99"), "wrong_router"),
+        (replace(router_info(), mac=None), "cannot_verify_router"),
+    ],
+)
+async def test_reconfigure_errors_keep_entry(
+    hass: HomeAssistant,
+    mock_router: AsyncMock,
+    mock_cloud: AsyncMock,
+    router_result: Exception | object,
+    expected: str,
+) -> None:
+    entry = _entry()
+    entry.add_to_hass(hass)
+    if isinstance(router_result, Exception):
+        mock_router.side_effect = router_result
+    else:
+        mock_router.return_value = router_result
+    result = await entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], RECONFIGURE_INPUT)
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": expected}
+    assert dict(entry.data) == ENTRY_DATA
+    # The form keeps what the user typed, except the password.
+    defaults = {
+        str(key): key.default() for key in result["data_schema"].schema if callable(key.default)
+    }
+    assert defaults == {CONF_HOST: "https://10.0.0.1", CONF_USERNAME: "root", CONF_VERIFY_SSL: True}
+
+    # The user can correct the address.
+    mock_router.side_effect = None
+    mock_router.return_value = router_info()
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], RECONFIGURE_INPUT)
+    await hass.async_block_till_done()
+    assert result["reason"] == "reconfigure_successful"
+
+
+async def test_reconfigure_invalid_host(
+    hass: HomeAssistant, mock_router: AsyncMock, mock_cloud: AsyncMock
+) -> None:
+    entry = _entry()
+    entry.add_to_hass(hass)
+    result = await entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {**RECONFIGURE_INPUT, CONF_HOST: "root:pw@10.0.0.1"}
+    )
+    assert result["errors"] == {CONF_HOST: "invalid_host"}
+    mock_router.assert_not_awaited()
+    assert dict(entry.data) == ENTRY_DATA
+
+
+async def test_reconfigure_entry_without_mac(
+    hass: HomeAssistant, mock_router: AsyncMock, mock_cloud: AsyncMock
+) -> None:
+    """An entry keyed by address keeps its unique id; the router isn't identified."""
+    entry = MockConfigEntry(
+        domain=DOMAIN, unique_id=ROUTER_URL, title="Flint 2", data=dict(ENTRY_DATA)
+    )
+    entry.add_to_hass(hass)
+    mock_router.return_value = replace(router_info(), mac=None)
+    result = await entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], RECONFIGURE_INPUT)
+    await hass.async_block_till_done()
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data[CONF_URL] == "https://10.0.0.1/rpc"
+    assert entry.unique_id == ROUTER_URL
+
+
+@pytest.mark.parametrize(
+    ("other_unique_id", "reported_mac"),
+    [
+        (ROUTER_MAC, ROUTER_MAC),  # the router now reports a MAC another entry has
+        ("https://10.0.0.1/rpc", None),  # another entry is keyed by the new address
+    ],
+)
+async def test_reconfigure_entry_without_mac_rejects_duplicate(
+    hass: HomeAssistant,
+    mock_router: AsyncMock,
+    mock_cloud: AsyncMock,
+    other_unique_id: str,
+    reported_mac: str | None,
+) -> None:
+    entry = MockConfigEntry(
+        domain=DOMAIN, unique_id=ROUTER_URL, title="Flint 2", data=dict(ENTRY_DATA)
+    )
+    entry.add_to_hass(hass)
+    MockConfigEntry(
+        domain=DOMAIN, unique_id=other_unique_id, title="Flint 2", data=dict(ENTRY_DATA)
+    ).add_to_hass(hass)
+    mock_router.return_value = replace(router_info(), mac=reported_mac)
+    result = await entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], RECONFIGURE_INPUT)
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert dict(entry.data) == ENTRY_DATA

@@ -38,6 +38,8 @@ Integration domain: `glinet_firmware_monitor` · Shown in Home Assistant as **GL
 - Diagnostic sensors for the installed version, the latest stable version (with download URL and
   SHA-256) and the time of the last successful check.
 - Checks once a day by default (configurable from 1 to 168 hours).
+- Change the router's address, password or certificate setting with **Reconfigure**, without
+  removing the integration.
 - **Fails safe.** If the router or GL.iNet's server can't be reached, the entities become
   *unavailable* instead of claiming you're up to date. After a failed scheduled check it retries
   every hour until one succeeds.
@@ -173,6 +175,17 @@ to 24 hours and can be set from 1 to 168 hours. The change applies immediately, 
 reloading the integration. Checking more often than daily isn't useful, since GL.iNet releases
 stable firmware every few weeks.
 
+### Changing the address, password or certificate setting
+
+If the router's address changes, or you want to change the username, the password or the HTTPS
+certificate check, open the integration's entry and choose **⋮ → Reconfigure**. The form shows
+the current settings; leave the password empty to keep the current one. Your entities, their
+history and your automations are kept.
+
+Reconfigure logs in to the router at the new address and only accepts the same router (same MAC
+address). To monitor a different router, add it as a new entry. Like re-authentication, it
+doesn't contact GL.iNet's firmware server, so a GL.iNet outage doesn't block it.
+
 ## Entities
 
 The device is named after the router model (*Flint 2* for a GL-MT6000), which gives these
@@ -188,7 +201,7 @@ entity ids:
 If a check fails, all of them become `unavailable` until the next successful check. The same
 happens if a *different* router now answers at the configured address, for example after a
 DHCP change, or a router that doesn't report its MAC address. The entities don't show another
-device's firmware. This check needs the MAC address, so it only applies to entries identified by
+device's firmware. Use **Reconfigure** to enter the router's current address. This check needs the MAC address, so it only applies to entries identified by
 MAC, which is the normal case. Entries for a router that never reported a MAC can't be verified.
 
 Your entity ids may differ, for example if you renamed the device. Look them up under
@@ -293,7 +306,8 @@ If you'd rather see it in the Home Assistant UI, replace the notify action with:
 | *GL.iNet's firmware server could not be reached* | Home Assistant has no internet access, or DNS/firewall blocks `firmware-api.gl-inet.com`. |
 | *GL.iNet's firmware server sent an unexpected response* | GL.iNet's API changed or had a temporary problem. Try again later; if it persists, open an issue. |
 | *GL.iNet publishes no stable firmware for this router model* | GL.iNet's API doesn't list stable builds for your model id. Please open an issue with the model shown in your router's admin panel. |
-| *A different router now answers at the configured address* (re-authentication) | The address now leads to another device. Remove the entry and add the router again with its current address. |
+| *A different router now answers at the configured address* (re-authentication) | The address now leads to another device. Use **⋮ → Reconfigure** on the entry to enter the router's current address. |
+| *A different router answers at this address* (reconfigure) | The address you entered leads to another router. Enter the address of the router this entry belongs to, or add the other router as a new entry. |
 
 If entities are **unavailable**, the last check failed, and the log says why. After a failed
 scheduled check the integration retries every hour. Two exceptions:
@@ -366,10 +380,11 @@ Each check then logs the model, the installed version and the latest stable vers
   also reported in one canonical form (`4.11.5.0` → `4.11.5`, `4.11` → `4.11.0`). So equal
   versions are equal strings, and Home Assistant's *Skip* and the notification helper can't be
   fooled by formatting.
-- **Router identity.** Entries are identified by the router's MAC address. Every check, and every
-  re-authentication, requires the router at the configured address to report that same MAC. A
-  different MAC, or none at all, is rejected. Only entries for a router that never reported a
-  MAC (identified by address) can't be verified.
+- **Router identity.** Entries are identified by the router's MAC address. Every check,
+  re-authentication and reconfiguration requires the router at the address to report that same
+  MAC. A different MAC, or none at all, is rejected. Only entries for a router that never
+  reported a MAC (identified by address) can't be verified. Reconfiguring such an entry keeps
+  that identity, but is refused if the router is already covered by another entry.
 - **Not affiliated with GL.iNet.** The router's local API v4 isn't publicly documented by GL.iNet.
   This integration uses the same calls as the open-source projects above. A future firmware could
   change them.
@@ -391,14 +406,14 @@ Project layout:
 custom_components/glinet_firmware_monitor/
   api.py           router JSON-RPC client + GL.iNet cloud API parser (no Home Assistant imports)
   coordinator.py   polling, retry interval, error -> unavailable / reauth mapping
-  config_flow.py   setup, re-authentication and options flows
+  config_flow.py   setup, re-authentication, reconfigure and options flows
   update.py        the firmware update entity
   sensor.py        diagnostic sensors
   entity.py        shared device info
 tests/
   fixtures/cloud_mt6000.json   trimmed real response of GL.iNet's firmware API
   test_api.py                  parser, login hash, fake-router client tests
-  test_config_flow.py          config / reauth / options flows
+  test_config_flow.py          config / reauth / reconfigure / options flows
   test_init.py                 setup, entity states, failure and retry behaviour
 ```
 

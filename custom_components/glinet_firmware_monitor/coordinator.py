@@ -122,7 +122,8 @@ class GlinetFirmwareCoordinator(DataUpdateCoordinator[FirmwareData]):
                 )
             raise UpdateFailed(
                 f"A different router (MAC {router.mac}) answers at the configured "
-                f"address; expected {self._expected_mac}. Update the router address."
+                f"address; expected {self._expected_mac}. Use Reconfigure on the integration "
+                "entry to enter the router's current address."
             )
 
         try:

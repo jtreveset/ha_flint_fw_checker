@@ -62,5 +62,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: GlinetFirmwareConfigEnt
 
 async def _async_entry_updated(hass: HomeAssistant, entry: GlinetFirmwareConfigEntry) -> None:
     # Only the check interval can change through options, and it is applied
-    # live. Data changes (reauth) are reloaded by the flow that makes them.
+    # live. Data changes (reauth, reconfigure) are reloaded by the flow that
+    # makes them; the interval is then unchanged, so this does nothing.
     await entry.runtime_data.async_set_normal_interval(interval_from_options(entry))
