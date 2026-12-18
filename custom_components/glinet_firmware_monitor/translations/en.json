@@ -37,6 +37,7 @@
     },
     "abort": {
       "already_configured": "This router is already configured.",
+      "cannot_verify_router": "The router at the configured address did not report its MAC address, so it can't be confirmed to be this router. The password was not changed.",
       "reauth_successful": "Password updated.",
       "wrong_router": "A different router now answers at the configured address. Remove this entry and add the router again with its new address."
     }

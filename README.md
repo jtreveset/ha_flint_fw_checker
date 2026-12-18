@@ -187,7 +187,9 @@ entity ids:
 
 If a check fails, all of them become `unavailable` until the next successful check. The same
 happens if a *different* router now answers at the configured address, for example after a
-DHCP change. The entities don't show another device's firmware.
+DHCP change, or a router that doesn't report its MAC address. The entities don't show another
+device's firmware. This check needs the MAC address, so it only applies to entries identified by
+MAC, which is the normal case. Entries for a router that never reported a MAC can't be verified.
 
 Your entity ids may differ, for example if you renamed the device. Look them up under
 **Settings → Devices & services → GL.iNet Firmware Monitor**.
@@ -199,8 +201,10 @@ Assistant shows these entities on the same device.
 
 Even without an automation, Home Assistant lists pending updates under **Settings → Updates**. To
 get a push notification on your phone, the robust approach remembers which version you were
-last told about. You then get exactly one notification per new release, even across Home
-Assistant restarts and outages.
+last told about. You then get one notification per new release, including across Home
+Assistant restarts and outages. The exceptions: if sending the notification fails, it's retried
+on a later trigger. A release that is superseded by a newer one while Home Assistant is down is
+skipped; you're told about the newer one.
 
 1. Create a text helper: **Settings → Devices & services → Helpers → Create helper → Text**,
    named `Flint 2 last notified firmware`. This creates
@@ -221,22 +225,22 @@ triggers:
   # ...plus a daily catch-up, e.g. for an update already pending when you created this.
   - trigger: time
     at: "10:00:00"
-conditions:
+# The checks are actions, not top-level conditions: with `mode: queued`, runs execute one at a
+# time, so when one event matches two triggers the second run sees the saved version and stops.
+actions:
+  - variables:
+      version: "{{ state_attr('update.flint_2_firmware', 'latest_version') }}"
   - condition: state
     entity_id: update.flint_2_firmware
     state: "on"
   # Only once per version (survives restarts and outages).
   - condition: template
-    value_template: >
-      {{ state_attr('update.flint_2_firmware', 'latest_version')
-         != states('input_text.flint_2_last_notified_firmware') }}
-actions:
+    value_template: "{{ version != states('input_text.flint_2_last_notified_firmware') }}"
   - action: notify.mobile_app_your_phone   # or notify.notify
     data:
       title: GL.iNet firmware update
       message: >
-        Flint 2 stable firmware
-        {{ state_attr('update.flint_2_firmware', 'latest_version') }} is available
+        Flint 2 stable firmware {{ version }} is available
         (installed: {{ state_attr('update.flint_2_firmware', 'installed_version') }}).
       data:
         url: "{{ state_attr('update.flint_2_firmware', 'release_url') }}"
@@ -244,7 +248,7 @@ actions:
     target:
       entity_id: input_text.flint_2_last_notified_firmware
     data:
-      value: "{{ state_attr('update.flint_2_firmware', 'latest_version') }}"
+      value: "{{ version }}"
 mode: queued
 ```
 
@@ -296,8 +300,9 @@ scheduled check the integration retries every hour. Two exceptions:
 
 - If the very first check when Home Assistant starts fails, Home Assistant retries setting up the
   integration on its own schedule.
-- If the router rejects the password on **3 checks in a row** (about two hours apart at the
-  hourly retry), or when Home Assistant starts, polling stops. Home Assistant then shows a
+- If the router rejects the password **3 times without a successful check in between** (at the
+  hourly retry, at least two hours apart), or when Home Assistant starts, polling stops. Other
+  failures in between, such as the router being unreachable, neither count nor reset the tally. Home Assistant then shows a
   *re-authentication* prompt under **Settings → Devices & services**. A single rejection only
   triggers a retry, because GL.iNet occasionally rejects a correct password. It doesn't retry
   further, because GL.iNet blocks clients after repeated failed logins.
@@ -320,15 +325,21 @@ Each check then logs the model, the installed version and the latest stable vers
   just your model id (for example `mt6000`). No serial number, MAC address or credentials are
   sent to GL.iNet.
 - Your router password is stored in Home Assistant's config entry storage, like any other
-  integration's credentials. It is only sent to your router, as the hashed challenge-response
-  login the router's API requires.
+  integration's credentials. The password itself is never transmitted. Only a hash for the
+  router's challenge-response login is sent, and only to your router.
 - GL.iNet routers use a self-signed HTTPS certificate, so certificate verification for the router
   connection is **off by default**. Turn on *Verify the router's HTTPS certificate* if yours has
   a trusted certificate. The connection to GL.iNet's API is always verified.
 - With `http://`, or `https://` without verification, someone who can intercept traffic on your
-  network could impersonate the router. Because the login is challenge-response, they still
-  wouldn't learn your password, but they could see a short-lived session. Use the integration on
-  a network you trust, the same as the router's own web admin panel.
+  network could impersonate the router or read the exchange:
+  - A captured challenge response can be used to try to guess the password offline, so a weak
+    router password is at risk.
+  - The session id is a full **router-admin** session while it lasts, not a read-only one, even
+    though this integration only reads.
+
+  Use a strong router password and a network you trust, as you would for the router's own web
+  admin panel. Where possible, use `https://` with a certificate Home Assistant can verify, and
+  turn on verification.
 - The integration never follows HTTP redirects, from the router or from GL.iNet's API. A
   redirect can't send the login or session to another server.
 - The integration only reads. It calls no endpoint that changes router state, apart from logging
@@ -350,9 +361,14 @@ Each check then logs the model, the installed version and the latest stable vers
   later publishes the stable `4.11.5`, the versions are equal, so no update is reported. The
   router's build type isn't compared, because GL.iNet doesn't document its values.
 - **One comparison rule.** The same numeric rule (trailing zeros ignored) picks the latest cloud
-  release and decides whether the update entity is on, so they can't disagree.
-- **Router identity.** When the router reports its MAC address, every check confirms the same
-  router still answers at the configured address, and so does re-authentication.
+  release and decides whether the update entity is on, so they can't disagree. Both versions are
+  also reported in one canonical form (`4.11.5.0` → `4.11.5`, `4.11` → `4.11.0`). So equal
+  versions are equal strings, and Home Assistant's *Skip* and the notification helper can't be
+  fooled by formatting.
+- **Router identity.** Entries are identified by the router's MAC address. Every check, and every
+  re-authentication, requires the router at the configured address to report that same MAC. A
+  different MAC, or none at all, is rejected. Only entries for a router that never reported a
+  MAC (identified by address) can't be verified.
 - **Not affiliated with GL.iNet.** The router's local API v4 isn't publicly documented by GL.iNet.
   This integration uses the same calls as the open-source projects above. A future firmware could
   change them.

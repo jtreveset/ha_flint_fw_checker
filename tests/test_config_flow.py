@@ -221,6 +221,21 @@ async def test_reauth_rejects_different_router(
     assert entry.data[CONF_PASSWORD] == "pw"
 
 
+async def test_reauth_rejects_router_without_mac(
+    hass: HomeAssistant, mock_router: AsyncMock, mock_cloud: AsyncMock
+) -> None:
+    entry = _entry()
+    entry.add_to_hass(hass)
+    mock_router.return_value = replace(router_info(), mac=None)
+    result = await entry.start_reauth_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PASSWORD: "new"}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "cannot_verify_router"
+    assert entry.data[CONF_PASSWORD] == "pw"
+
+
 async def test_options_flow_applies_live_without_reload(
     hass: HomeAssistant, mock_router: AsyncMock, mock_cloud: AsyncMock, setup_spy: AsyncMock
 ) -> None:

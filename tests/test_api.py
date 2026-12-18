@@ -22,6 +22,7 @@ from custom_components.glinet_firmware_monitor.api import (
     NoStableFirmware,
     SessionError,
     build_rpc_url,
+    canonical_version,
     compute_login_hash,
     normalize_mac,
     select_latest_stable,
@@ -88,6 +89,21 @@ def test_normalize_mac(value: Any, expected: str | None) -> None:
     assert normalize_mac(value) == expected
 
 
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("4.11.5", "4.11.5"),
+        ("4.11.5.0", "4.11.5"),
+        ("4.11.0", "4.11.0"),
+        ("4.11", "4.11.0"),
+        ("4.11.0.0", "4.11.0"),
+        ("4.11.5.0.1", "4.11.5.0.1"),
+    ],
+)
+def test_canonical_version(value: str, expected: str) -> None:
+    assert canonical_version(value) == expected
+
+
 def test_version_key_ignores_trailing_zeros() -> None:
     assert version_key("4.11.5") == version_key("4.11.5.0")
     assert version_key("4.11.0") > version_key("4.9.1")
@@ -144,11 +160,21 @@ def test_select_latest_stable_zero_padded_version_uses_build_time() -> None:
     payload = load_cloud_fixture()
     padded = copy.deepcopy(payload["info"][0])
     padded["version"] = "4.11.5.0"
-    padded["download"][0].update(compile_time=1, link="https://example/old.bin")
+    padded["download"][0].update(compile_time=1797999999, link="https://example/new.bin")
     payload["info"].append(padded)
     release = select_latest_stable(payload, "mt6000")
+    # Reported in canonical form, so it still equals the router's "4.11.5".
     assert release.version == "4.11.5"
-    assert release.compile_time == 1797424394
+    assert release.download_url == "https://example/new.bin"
+
+
+def test_select_latest_stable_skips_absurd_versions() -> None:
+    """A huge numeric component must be ignored, not crash int()."""
+    payload = load_cloud_fixture()
+    bogus = copy.deepcopy(payload["info"][0])
+    bogus["version"] = "4." + "9" * 5000
+    payload["info"].append(bogus)
+    assert select_latest_stable(payload, "mt6000").version == "4.11.5"
 
 
 def test_select_latest_stable_multiple_downloads() -> None:
@@ -217,6 +243,40 @@ def test_login_hash_matches_openssl_md5_crypt() -> None:
     assert (
         compute_login_hash(
             username="root", password="example", alg=1, salt="abcdefgh", nonce="nonce123"
+        )
+        == expected
+    )
+
+
+def _openssl_crypt(flag: str, salt: str, password: str) -> str | None:
+    if shutil.which("openssl") is None:
+        return None
+    proc = subprocess.run(
+        ["openssl", "passwd", flag, "-salt", salt, password],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return proc.stdout.strip() if proc.returncode == 0 and proc.stdout.startswith("$") else None
+
+
+@pytest.mark.parametrize(("alg", "flag"), [(5, "-5"), (6, "-6")])
+@pytest.mark.parametrize("hash_method", ["md5", "sha256"])
+def test_login_hash_matches_openssl_sha_crypt(alg: int, flag: str, hash_method: str) -> None:
+    """SHA-256/512-crypt (rounds=5000, the default) cross-checked against OpenSSL."""
+    crypted = _openssl_crypt(flag, "abcdefgh", "example")
+    if crypted is None:
+        pytest.skip(f"this openssl has no 'passwd {flag}'")
+    assert crypted.startswith(f"${alg}$abcdefgh$")
+    expected = hashlib.new(hash_method, f"root:{crypted}:nonce123".encode()).hexdigest()
+    assert (
+        compute_login_hash(
+            username="root",
+            password="example",
+            alg=alg,
+            salt="abcdefgh",
+            nonce="nonce123",
+            hash_method=hash_method,
         )
         == expected
     )
@@ -331,7 +391,13 @@ async def test_router_client_reads_info(aiohttp_server: Any, socket_enabled: Non
 
 @pytest.mark.parametrize(
     ("reported", "expected"),
-    [("4.11.5", "4.11.5"), ("4.11.5-release1", "4.11.5"), ("v4.8.3", "4.8.3")],
+    [
+        ("4.11.5", "4.11.5"),
+        ("4.11.5-release1", "4.11.5"),
+        ("4.11.5.beta", "4.11.5"),
+        ("v4.8.3", "4.8.3"),
+        ("4.11.5.0", "4.11.5"),
+    ],
 )
 async def test_router_client_normalises_version(
     aiohttp_server: Any, socket_enabled: None, reported: str, expected: str
@@ -391,6 +457,9 @@ async def test_router_client_session_rejected_after_login(
         ("call", lambda _: ok(["not", "a", "dict"])),
         ("call", lambda _: ok({"model": "mt6000"})),
         ("call", lambda _: ok({"model": "mt6000", "firmware_version": "unknown"})),
+        ("call", lambda _: ok({"model": "mt6000", "firmware_version": "4." + "1" * 5000})),
+        ("call", lambda _: web.json_response({"jsonrpc": "2.0", "error": {"code": [1]}})),
+        ("challenge", lambda _: web.json_response({"jsonrpc": "2.0", "error": {"code": {}}})),
     ],
 )
 async def test_router_client_malformed_responses(
@@ -401,12 +470,16 @@ async def test_router_client_malformed_responses(
         await _info(await _start(aiohttp_server, router))
 
 
+@pytest.mark.parametrize(
+    "error",
+    ["x", {"code": [1], "message": "list code"}, {"code": {"a": 1}}, {"code": True}],
+)
 async def test_router_client_malformed_logout_does_not_mask_result(
-    aiohttp_server: Any, socket_enabled: None
+    aiohttp_server: Any, socket_enabled: None, error: Any
 ) -> None:
     router = FakeRouter(
         "example",
-        overrides={"logout": lambda _: web.json_response({"jsonrpc": "2.0", "error": "x"})},
+        overrides={"logout": lambda _: web.json_response({"jsonrpc": "2.0", "error": error})},
     )
     info = await _info(await _start(aiohttp_server, router))
     assert info.firmware_version == "4.11.4"

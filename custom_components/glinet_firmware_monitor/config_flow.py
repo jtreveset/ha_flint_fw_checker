@@ -184,9 +184,12 @@ class GlinetFirmwareConfigFlow(ConfigFlow, domain=DOMAIN):
             )
             if router is not None:
                 expected_mac = normalize_mac(entry.unique_id)
-                if expected_mac and router.mac and router.mac != expected_mac:
-                    # The address now leads to a different router; storing a
-                    # password that works there would mix up two devices.
+                if expected_mac and router.mac != expected_mac:
+                    # The address now leads to a different (or unidentifiable)
+                    # router; storing a password that works there would mix up
+                    # two devices.
+                    if router.mac is None:
+                        return self.async_abort(reason="cannot_verify_router")
                     return self.async_abort(reason="wrong_router")
                 return self.async_update_reload_and_abort(
                     entry, data_updates={CONF_PASSWORD: user_input[CONF_PASSWORD]}

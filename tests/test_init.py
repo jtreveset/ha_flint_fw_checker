@@ -258,3 +258,41 @@ async def test_polling_asks_for_password_after_repeated_rejections(
     flows = hass.config_entries.flow.async_progress()
     assert [f["context"]["source"] for f in flows] == [SOURCE_REAUTH]
     assert entry.state is ConfigEntryState.LOADED
+
+
+async def test_router_without_mac_goes_unavailable(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_router: AsyncMock,
+    mock_cloud: AsyncMock,
+) -> None:
+    """A MAC-keyed entry must not accept a router that can't be identified."""
+    await _setup(hass)
+    mock_router.return_value = replace(router_info(), mac=None)
+    freezer.tick(timedelta(hours=24))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(UPDATE).state == STATE_UNAVAILABLE
+
+
+async def test_skip_survives_equivalent_version_formatting(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_router: AsyncMock,
+    mock_cloud: AsyncMock,
+) -> None:
+    """Skipping 4.11.5 stays skipped if GL.iNet later lists it as 4.11.5.0."""
+    from custom_components.glinet_firmware_monitor.api import canonical_version  # noqa: PLC0415
+
+    await _setup(hass)
+    await hass.services.async_call("update", "skip", {ATTR_ENTITY_ID: UPDATE}, blocking=True)
+    assert hass.states.get(UPDATE).state == STATE_OFF
+
+    # The api layer canonicalises versions; the entity sees the same string.
+    mock_cloud.return_value = replace(
+        mock_cloud.return_value, version=canonical_version("4.11.5.0")
+    )
+    freezer.tick(timedelta(hours=24))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(UPDATE).state == STATE_OFF

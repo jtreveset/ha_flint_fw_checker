@@ -18,7 +18,8 @@ MAX_SCAN_INTERVAL_HOURS: Final = 168
 # After a failed check, retry sooner than the normal interval so a short
 # outage of the router or of GL.iNet's cloud does not delay detection by a day.
 RETRY_INTERVAL: Final = timedelta(hours=1)
-# Rejected logins in a row (while polling) before asking for the password.
+# Rejected logins (while polling, without a successful router read in between)
+# before asking for the password.
 MAX_CONSECUTIVE_AUTH_FAILURES: Final = 3
 
 MANUFACTURER: Final = "GL.iNet"

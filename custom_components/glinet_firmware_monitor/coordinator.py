@@ -92,8 +92,9 @@ class GlinetFirmwareCoordinator(DataUpdateCoordinator[FirmwareData]):
             router = await self._router.async_get_router_info()
         except InvalidAuth as err:
             # GL.iNet occasionally rejects a correct password, so while polling
-            # only ask for a new one after several consecutive rejections (an
-            # hour apart), then stop rather than risk locking the router. At
+            # only ask for a new one after several rejected logins without a
+            # successful router read in between (other failures neither count
+            # nor reset), then stop rather than risk locking the router. At
             # setup ask immediately: setup retries create a new coordinator, so
             # counting there would retry a wrong password indefinitely.
             self._auth_failures += 1
@@ -109,10 +110,16 @@ class GlinetFirmwareCoordinator(DataUpdateCoordinator[FirmwareData]):
             raise UpdateFailed(f"Could not read firmware from router: {err}") from err
         self._auth_failures = 0
 
-        if self._expected_mac and router.mac and router.mac != self._expected_mac:
+        if self._expected_mac and router.mac != self._expected_mac:
             # The address now leads to a different GL.iNet device (DHCP/DNS
-            # change). Don't report someone else's firmware as this router's.
+            # change), or to one whose identity can't be confirmed. Don't
+            # report someone else's firmware as this router's.
             self._retry_soon()
+            if router.mac is None:
+                raise UpdateFailed(
+                    "The router at the configured address did not report its MAC address, "
+                    f"so it can't be confirmed to be the configured router ({self._expected_mac})."
+                )
             raise UpdateFailed(
                 f"A different router (MAC {router.mac}) answers at the configured "
                 f"address; expected {self._expected_mac}. Update the router address."

@@ -35,8 +35,10 @@ _ACCESS_DENIED_CODES = frozenset({-1, -32000})
 _LOCKED_OUT_CODE = -32003
 _LOGIN_METHODS = frozenset({"challenge", "login"})
 
-_VERSION_RE = re.compile(r"^\d+(?:\.\d+)*$")
-_LEADING_VERSION_RE = re.compile(r"\d+(?:\.\d+)+")
+# Version components are bounded (1-6 digits) so int() can never be handed an
+# absurdly long number.
+_VERSION_RE = re.compile(r"^\d{1,6}(?:\.\d{1,6})*$")
+_LEADING_VERSION_RE = re.compile(r"\d{1,6}(?:\.\d{1,6})+(?!\.?\d)")
 _MODEL_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 _MAX_MESSAGE = 120
 
@@ -89,6 +91,22 @@ class FirmwareRelease:
     download_url: str | None
     sha256: str | None
     compile_time: int | None
+
+
+def canonical_version(version: str) -> str:
+    """Canonical text form of a numeric version: at least three components,
+    no trailing zero components beyond the third.
+
+    "4.11.5.0" -> "4.11.5", "4.11" -> "4.11.0", "4.11.0" -> "4.11.0". Both the
+    installed and the latest version are reported in this form, so equal
+    versions are also equal strings (which Home Assistant's "skip" and
+    string-based automations rely on).
+    """
+    parts = [int(part) for part in version.split(".")]
+    while len(parts) > 3 and parts[-1] == 0:
+        parts.pop()
+    parts += [0] * (3 - len(parts))
+    return ".".join(str(part) for part in parts)
 
 
 def version_key(version: str) -> tuple[int, ...]:
@@ -237,7 +255,8 @@ class GlinetRouterClient:
             error = body["error"]
             if not isinstance(error, dict):
                 raise InvalidResponse(f"{method}: malformed JSON-RPC error")
-            code = error.get("code")
+            raw_code = error.get("code")
+            code = raw_code if type(raw_code) is int else None
             message = _short(error.get("message") or "")
             if code == _LOCKED_OUT_CODE and method in _LOGIN_METHODS:
                 raise LoginBlocked(f"{method}: {message or 'too many failed logins'}")
@@ -245,7 +264,7 @@ class GlinetRouterClient:
                 if method in _LOGIN_METHODS:
                     raise InvalidAuth(f"{method}: {message or 'access denied'}")
                 raise SessionError(f"{method}: {message or 'access denied'} ({code})")
-            raise InvalidResponse(f"{method}: error {_short(code)} {message}".strip())
+            raise InvalidResponse(f"{method}: error {_short(raw_code)} {message}".strip())
         if "result" not in body:
             raise InvalidResponse(f"{method}: response has no result")
         return body["result"]
@@ -313,7 +332,7 @@ class GlinetRouterClient:
         firmware_type = info.get("firmware_type")
         return RouterInfo(
             model=model,
-            firmware_version=numeric.group(0),
+            firmware_version=canonical_version(numeric.group(0)),
             firmware_type=firmware_type if isinstance(firmware_type, str) else None,
             mac=normalize_mac(info.get("mac")),
         )
@@ -375,7 +394,7 @@ def select_latest_stable(payload: Any, model: str) -> FirmwareRelease:
     # Highest version wins; for re-spins of the same version, the newest build.
     _, compile_time, best, download = max(candidates, key=lambda c: (c[0], c[1]))
     return FirmwareRelease(
-        version=best["version"].strip(),
+        version=canonical_version(best["version"].strip()),
         release_time=_str_or_none(best.get("release_time")),
         release_notes=_str_or_none(best.get("release_note")),
         download_url=_str_or_none(download.get("link")),
