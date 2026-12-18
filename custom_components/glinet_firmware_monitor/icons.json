@@ -1,0 +1,17 @@
+{
+  "entity": {
+    "update": {
+      "firmware": {
+        "default": "mdi:router-wireless"
+      }
+    },
+    "sensor": {
+      "installed_firmware": {
+        "default": "mdi:chip"
+      },
+      "latest_stable_firmware": {
+        "default": "mdi:cloud-download-outline"
+      }
+    }
+  }
+}

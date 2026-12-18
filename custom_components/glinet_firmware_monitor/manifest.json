@@ -1,0 +1,12 @@
+{
+  "domain": "glinet_firmware_monitor",
+  "name": "GL.iNet Firmware Monitor",
+  "codeowners": ["@jtreveset"],
+  "config_flow": true,
+  "documentation": "https://github.com/jtreveset/ha_flint_fw_checker",
+  "integration_type": "device",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/jtreveset/ha_flint_fw_checker/issues",
+  "requirements": ["libpass>=1.8.0,<2.0.0"],
+  "version": "0.1.0"
+}
