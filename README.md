@@ -163,7 +163,8 @@ reinstalls it on the next start. That start needs internet access.
 
 Before creating the entry, setup checks that it can log in. It also checks that the router isn't
 already configured, and that GL.iNet publishes stable firmware for your model. The entry is
-identified by the router's MAC address, or by its address if the router doesn't report a MAC.
+identified by the router's MAC address. If the router doesn't report a MAC, it is told apart from
+other entries only by its current address.
 
 If the router redirects `http://` to `https://`, enter the `https://` address. The integration
 never follows redirects (see [Privacy and security](#privacy-and-security)).
@@ -183,8 +184,11 @@ the current settings; leave the password empty to keep the current one. Your ent
 history and your automations are kept.
 
 Reconfigure logs in to the router at the new address and only accepts the same router (same MAC
-address). To monitor a different router, add it as a new entry. Like re-authentication, it
-doesn't contact GL.iNet's firmware server, so a GL.iNet outage doesn't block it.
+address). To monitor a different router, add it as a new entry. For a router that doesn't report
+a MAC this can't be checked. Like adding a router, Reconfigure refuses a router that another entry
+already covers: one with the same MAC, or one without a MAC at the same address. Like
+re-authentication, it doesn't contact GL.iNet's firmware server, so a GL.iNet outage
+doesn't block it.
 
 ## Entities
 
@@ -201,8 +205,9 @@ entity ids:
 If a check fails, all of them become `unavailable` until the next successful check. The same
 happens if a *different* router now answers at the configured address, for example after a
 DHCP change, or a router that doesn't report its MAC address. The entities don't show another
-device's firmware. Use **Reconfigure** to enter the router's current address. This check needs the MAC address, so it only applies to entries identified by
-MAC, which is the normal case. Entries for a router that never reported a MAC can't be verified.
+device's firmware. Use **Reconfigure** to enter the router's current address. This check needs
+the MAC address, so it only applies to entries identified by MAC, which is the normal case.
+Entries for a router that never reported a MAC can't be verified.
 
 Your entity ids may differ, for example if you renamed the device. Look them up under
 **Settings → Devices & services → GL.iNet Firmware Monitor**.
@@ -383,8 +388,9 @@ Each check then logs the model, the installed version and the latest stable vers
 - **Router identity.** Entries are identified by the router's MAC address. Every check,
   re-authentication and reconfiguration requires the router at the address to report that same
   MAC. A different MAC, or none at all, is rejected. Only entries for a router that never
-  reported a MAC (identified by address) can't be verified. Reconfiguring such an entry keeps
-  that identity, but is refused if the router is already covered by another entry.
+  reported a MAC can't be verified. Such entries have no fixed identity (their entities are keyed
+  by the entry, so an address change keeps them). Adding or reconfiguring onto an address another
+  entry currently uses is refused, so the same router isn't monitored twice.
 - **Not affiliated with GL.iNet.** The router's local API v4 isn't publicly documented by GL.iNet.
   This integration uses the same calls as the open-source projects above. A future firmware could
   change them.

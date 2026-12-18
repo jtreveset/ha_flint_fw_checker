@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 import logging
 from typing import Any
 
@@ -116,9 +116,45 @@ def _identity_error(entry: ConfigEntry, router: RouterInfo) -> str | None:
     return "wrong_router"
 
 
+def _canonical_url(url: Any) -> str | None:
+    try:
+        return build_rpc_url(url) if isinstance(url, str) else None
+    except ValueError:
+        return None
+
+
+def _router_configured(
+    entries: Iterable[ConfigEntry],
+    url: str,
+    mac: str | None,
+    *,
+    exclude: ConfigEntry | None = None,
+) -> bool:
+    """Whether another entry already monitors the router at url reporting mac.
+
+    An entry keyed by MAC is the same router only if the MAC matches: its
+    address is just where to find it, so two such entries may briefly point
+    at the same address while routers move (polling reports the mismatch).
+    A router without a MAC can only be told apart by its current address.
+    """
+    for other in entries:
+        if exclude is not None and other.entry_id == exclude.entry_id:
+            continue
+        other_mac = normalize_mac(other.unique_id)
+        if mac is not None and other_mac == mac:
+            return True
+        if (mac is None or other_mac is None) and _canonical_url(other.data.get(CONF_URL)) == url:
+            return True
+    return False
+
+
 def _host_from_url(url: str) -> str:
-    """The address to show for a stored RPC URL (the /rpc path is implied)."""
-    return url.removesuffix("/rpc")
+    """The address to prefill for a stored RPC URL.
+
+    The /rpc path is implied, unless dropping it would change the endpoint.
+    """
+    host = url.removesuffix("/rpc")
+    return host if _canonical_url(host) == url else url
 
 
 class GlinetFirmwareConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -144,11 +180,15 @@ class GlinetFirmwareConfigFlow(ConfigFlow, domain=DOMAIN):
                     verify_ssl,
                 )
                 if router is not None:
-                    # Prefer the hardware identity; the URL is only a fallback.
-                    await self.async_set_unique_id(router.mac or url)
                     # Adding the same router again is a no-op: it must not
                     # silently rewrite the existing entry's address.
-                    self._abort_if_unique_id_configured()
+                    if router.mac:
+                        await self.async_set_unique_id(router.mac)
+                        self._abort_if_unique_id_configured()
+                    # Without a MAC the entry gets no unique id (its entities
+                    # are keyed by the entry id) and is identified by address.
+                    if _router_configured(self._async_current_entries(), url, router.mac):
+                        return self.async_abort(reason="already_configured")
                     error = await _async_check_cloud(self.hass, router.model)
                 if error is None and router is not None:
                     return self.async_create_entry(
@@ -244,14 +284,13 @@ class GlinetFirmwareConfigFlow(ConfigFlow, domain=DOMAIN):
                 if router is not None:
                     error = _identity_error(entry, router)
                 if router is not None and error is None:
-                    if normalize_mac(entry.unique_id) is None:
-                        # An entry keyed by address keeps its unique id (entity
-                        # and device ids derive from it), but must not end up
-                        # monitoring a router another entry already covers.
-                        identity = router.mac or url
-                        for other in self._async_current_entries():
-                            if other.entry_id != entry.entry_id and other.unique_id == identity:
-                                return self.async_abort(reason="already_configured")
+                    # Same rule as adding: don't end up monitoring a router
+                    # another entry covers. MAC-keyed entries only clash by MAC,
+                    # so routers that swapped addresses can both be fixed.
+                    if _router_configured(
+                        self._async_current_entries(), url, router.mac, exclude=entry
+                    ):
+                        return self.async_abort(reason="already_configured")
                     return self.async_update_reload_and_abort(
                         entry,
                         data_updates={

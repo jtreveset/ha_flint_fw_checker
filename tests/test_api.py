@@ -45,10 +45,18 @@ from .conftest import load_cloud_fixture
         ("router.lan:8080", "http://router.lan:8080/rpc"),
         ("[fd00::1]", "http://[fd00::1]/rpc"),
         ("https://[fd00::1]:8443/", "https://[fd00::1]:8443/rpc"),
+        # Canonical: case-insensitive scheme and host, default ports dropped.
+        ("HTTP://Router.LAN:80/", "http://router.lan/rpc"),
+        ("https://192.168.8.1:443", "https://192.168.8.1/rpc"),
+        ("https://192.168.8.1:80", "https://192.168.8.1:80/rpc"),
+        ("http://[FD00::1]:80", "http://[fd00::1]/rpc"),
+        # An explicit path is kept, so the stored URL round-trips unchanged.
+        ("http://router.lan/rpc/rpc", "http://router.lan/rpc/rpc"),
     ],
 )
 def test_build_rpc_url(value: str, expected: str) -> None:
     assert build_rpc_url(value) == expected
+    assert build_rpc_url(expected) == expected
 
 
 @pytest.mark.parametrize(

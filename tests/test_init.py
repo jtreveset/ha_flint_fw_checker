@@ -296,3 +296,35 @@ async def test_skip_survives_equivalent_version_formatting(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert hass.states.get(UPDATE).state == STATE_OFF
+
+
+async def test_entry_without_mac_keeps_entities_across_reconfigure(
+    hass: HomeAssistant, mock_router: AsyncMock, mock_cloud: AsyncMock
+) -> None:
+    """Without a MAC, entities and the device are keyed by the entry id."""
+    mock_router.return_value = replace(router_info(), mac=None)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=None,
+        title="Flint 2",
+        data={CONF_URL: ROUTER_URL, CONF_USERNAME: "root", CONF_PASSWORD: "pw"},
+    )
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get(UPDATE).state == STATE_ON
+    registry_entry = er.async_get(hass).async_get(UPDATE)
+    assert registry_entry.unique_id == f"{entry.entry_id}_firmware"
+    assert dr.async_get(hass).async_get_device(identifiers={(DOMAIN, entry.entry_id)})
+
+    result = await entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {"host": "10.0.0.1", CONF_USERNAME: "root", "verify_ssl": False},
+    )
+    await hass.async_block_till_done()
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data[CONF_URL] == "http://10.0.0.1/rpc"
+    # Same entity (and history), now reading from the new address.
+    assert er.async_get(hass).async_get(UPDATE).id == registry_entry.id
+    assert hass.states.get(UPDATE).state == STATE_ON

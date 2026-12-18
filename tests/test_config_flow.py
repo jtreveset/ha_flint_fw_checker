@@ -88,13 +88,15 @@ async def test_user_flow_verify_ssl(
     assert result["data"][CONF_VERIFY_SSL] is True
 
 
-async def test_user_flow_without_mac_uses_url(
+async def test_user_flow_without_mac_has_no_unique_id(
     hass: HomeAssistant, mock_router: AsyncMock, mock_cloud: AsyncMock
 ) -> None:
     mock_router.return_value = replace(router_info(), mac=None)
     result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
     result = await hass.config_entries.flow.async_configure(result["flow_id"], USER_INPUT)
-    assert result["result"].unique_id == ROUTER_URL
+    # No unique id: an address can change, so it can't be a permanent identity.
+    assert result["result"].unique_id is None
+    assert result["result"].data[CONF_URL] == ROUTER_URL
 
 
 @pytest.mark.parametrize(
@@ -404,47 +406,185 @@ async def test_reconfigure_invalid_host(
     assert dict(entry.data) == ENTRY_DATA
 
 
-async def test_reconfigure_entry_without_mac(
-    hass: HomeAssistant, mock_router: AsyncMock, mock_cloud: AsyncMock
-) -> None:
-    """An entry keyed by address keeps its unique id; the router isn't identified."""
-    entry = MockConfigEntry(
-        domain=DOMAIN, unique_id=ROUTER_URL, title="Flint 2", data=dict(ENTRY_DATA)
+OTHER_MAC = "94:83:c4:99:99:99"
+NEW_URL = "https://10.0.0.1/rpc"
+
+
+def _no_mac_entry(url: str = ROUTER_URL) -> MockConfigEntry:
+    """An entry for a router that doesn't report a MAC."""
+    return MockConfigEntry(
+        domain=DOMAIN, unique_id=None, title="Flint 2", data={**ENTRY_DATA, CONF_URL: url}
     )
-    entry.add_to_hass(hass)
-    mock_router.return_value = replace(router_info(), mac=None)
-    result = await entry.start_reconfigure_flow(hass)
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], RECONFIGURE_INPUT)
+
+
+async def _add(hass: HomeAssistant, host: str) -> dict:
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {**USER_INPUT, CONF_HOST: host}
+    )
     await hass.async_block_till_done()
-    assert result["reason"] == "reconfigure_successful"
-    assert entry.data[CONF_URL] == "https://10.0.0.1/rpc"
-    assert entry.unique_id == ROUTER_URL
+    return result
+
+
+async def _reconfigure(hass: HomeAssistant, entry: MockConfigEntry, host: str) -> dict:
+    result = await entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {**RECONFIGURE_INPUT, CONF_HOST: host}
+    )
+    await hass.async_block_till_done()
+    return result
 
 
 @pytest.mark.parametrize(
-    ("other_unique_id", "reported_mac"),
+    ("existing", "reported_mac", "host"),
     [
-        (ROUTER_MAC, ROUTER_MAC),  # the router now reports a MAC another entry has
-        ("https://10.0.0.1/rpc", None),  # another entry is keyed by the new address
+        # A router without a MAC is identified by its address, in any spelling.
+        (_no_mac_entry, None, "HTTP://192.168.8.1:80/"),
+        # A router that now reports a MAC, at the address of an entry without one.
+        (_no_mac_entry, ROUTER_MAC, "192.168.8.1"),
+        # A router without a MAC, at the address of an entry keyed by MAC.
+        (_entry, None, "192.168.8.1"),
+    ],
+)
+async def test_user_flow_already_configured_by_address(
+    hass: HomeAssistant,
+    mock_router: AsyncMock,
+    mock_cloud: AsyncMock,
+    existing,
+    reported_mac: str | None,
+    host: str,
+) -> None:
+    existing().add_to_hass(hass)
+    mock_router.return_value = replace(router_info(), mac=reported_mac)
+    result = await _add(hass, host)
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+
+async def test_user_flow_other_router_at_stale_address(
+    hass: HomeAssistant, mock_router: AsyncMock, mock_cloud: AsyncMock
+) -> None:
+    """A different router (by MAC) may be added where a stale entry points."""
+    _entry().add_to_hass(hass)
+    mock_router.return_value = replace(router_info(), mac=OTHER_MAC)
+    result = await _add(hass, "192.168.8.1")
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == OTHER_MAC
+
+
+async def test_reconfigure_entry_without_mac_then_add(
+    hass: HomeAssistant, mock_router: AsyncMock, mock_cloud: AsyncMock
+) -> None:
+    """After moving, the new address is taken and the old one is free."""
+    entry = _no_mac_entry()
+    entry.add_to_hass(hass)
+    mock_router.return_value = replace(router_info(), mac=None)
+
+    result = await _reconfigure(hass, entry, "https://10.0.0.1")
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data[CONF_URL] == NEW_URL
+    assert entry.unique_id is None
+
+    result = await _add(hass, "https://10.0.0.1:443")
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+    result = await _add(hass, "192.168.8.1")
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_URL] == ROUTER_URL
+
+
+@pytest.mark.parametrize(
+    ("other", "reported_mac"),
+    [
+        # Another entry without a MAC currently points at the target address
+        # (it moved there; its original address doesn't matter).
+        (lambda: _no_mac_entry(NEW_URL), None),
+        # The router now reports the MAC of another entry.
+        (lambda: _entry(), ROUTER_MAC),
     ],
 )
 async def test_reconfigure_entry_without_mac_rejects_duplicate(
     hass: HomeAssistant,
     mock_router: AsyncMock,
     mock_cloud: AsyncMock,
-    other_unique_id: str,
+    other,
     reported_mac: str | None,
 ) -> None:
-    entry = MockConfigEntry(
-        domain=DOMAIN, unique_id=ROUTER_URL, title="Flint 2", data=dict(ENTRY_DATA)
-    )
+    entry = _no_mac_entry("http://192.168.1.1/rpc")
     entry.add_to_hass(hass)
-    MockConfigEntry(
-        domain=DOMAIN, unique_id=other_unique_id, title="Flint 2", data=dict(ENTRY_DATA)
-    ).add_to_hass(hass)
+    other().add_to_hass(hass)
     mock_router.return_value = replace(router_info(), mac=reported_mac)
-    result = await entry.start_reconfigure_flow(hass)
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], RECONFIGURE_INPUT)
+    result = await _reconfigure(hass, entry, "https://10.0.0.1")
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
-    assert dict(entry.data) == ENTRY_DATA
+    assert entry.data[CONF_URL] == "http://192.168.1.1/rpc"
+
+
+async def test_reconfigure_entry_onto_moved_entry_address(
+    hass: HomeAssistant, mock_router: AsyncMock, mock_cloud: AsyncMock
+) -> None:
+    """The check uses where entries point now, not where they started."""
+    first = _no_mac_entry()
+    first.add_to_hass(hass)
+    second = _no_mac_entry("http://192.168.1.1/rpc")
+    second.add_to_hass(hass)
+    mock_router.return_value = replace(router_info(), mac=None)
+
+    assert (await _reconfigure(hass, first, "https://10.0.0.1"))["reason"] == (
+        "reconfigure_successful"
+    )
+    assert (await _reconfigure(hass, second, "https://10.0.0.1"))["reason"] == (
+        "already_configured"
+    )
+    # The address the first entry left is free.
+    assert (await _reconfigure(hass, second, "192.168.8.1"))["reason"] == ("reconfigure_successful")
+
+
+async def test_reconfigure_swapped_routers(
+    hass: HomeAssistant, mock_router: AsyncMock, mock_cloud: AsyncMock
+) -> None:
+    """Two routers that swapped addresses can both be fixed."""
+    first = _entry()  # ROUTER_MAC at 192.168.8.1
+    first.add_to_hass(hass)
+    second = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=OTHER_MAC,
+        title="Flint 2",
+        data={**ENTRY_DATA, CONF_URL: NEW_URL},
+    )
+    second.add_to_hass(hass)
+
+    mock_router.return_value = router_info()  # ROUTER_MAC now answers at 10.0.0.1
+    assert (await _reconfigure(hass, first, "https://10.0.0.1"))["reason"] == (
+        "reconfigure_successful"
+    )
+    mock_router.return_value = replace(router_info(), mac=OTHER_MAC)
+    assert (await _reconfigure(hass, second, "192.168.8.1"))["reason"] == ("reconfigure_successful")
+    assert first.data[CONF_URL] == NEW_URL
+    assert second.data[CONF_URL] == ROUTER_URL
+
+
+async def test_reconfigure_prefill_keeps_explicit_path(
+    hass: HomeAssistant, mock_router: AsyncMock, mock_cloud: AsyncMock
+) -> None:
+    entry = _no_mac_entry("http://router.lan/rpc/rpc")
+    entry.add_to_hass(hass)
+    result = await entry.start_reconfigure_flow(hass)
+    defaults = {
+        str(key): key.default() for key in result["data_schema"].schema if callable(key.default)
+    }
+    assert defaults[CONF_HOST] == "http://router.lan/rpc/rpc"
+
+
+async def test_reconfigure_onto_address_of_entry_without_mac(
+    hass: HomeAssistant, mock_router: AsyncMock, mock_cloud: AsyncMock
+) -> None:
+    """Like adding: a MAC-keyed entry can't move onto a MAC-less entry's address."""
+    entry = _entry()
+    entry.add_to_hass(hass)
+    _no_mac_entry(NEW_URL).add_to_hass(hass)
+    result = await _reconfigure(hass, entry, "https://10.0.0.1")
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert entry.data[CONF_URL] == ROUTER_URL

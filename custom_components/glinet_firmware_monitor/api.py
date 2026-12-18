@@ -133,12 +133,19 @@ def normalize_mac(value: Any) -> str | None:
     return ":".join(digits[i : i + 2] for i in range(0, 12, 2))
 
 
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
 def build_rpc_url(host: str) -> str:
     """Normalise user input (IP, hostname or URL) to the router's RPC endpoint.
 
     "192.168.8.1"              -> "http://192.168.8.1/rpc"
     "https://router.lan/"      -> "https://router.lan/rpc"
     "http://[fd00::1]:8080"    -> "http://[fd00::1]:8080/rpc"
+    "HTTP://Router.LAN:80"     -> "http://router.lan/rpc"
+
+    The result is canonical (lower-case scheme and host, no default port), so
+    two spellings of the same address compare equal.
 
     Raises ValueError for anything that is not a plain http(s) address,
     including embedded credentials (user:pass@host) and invalid ports.
@@ -155,11 +162,15 @@ def build_rpc_url(host: str) -> str:
         raise ValueError("credentials in the address are not allowed")
     if parts.query or parts.fragment:
         raise ValueError("query strings are not allowed")
-    _ = parts.port  # raises ValueError for a non-numeric or out-of-range port
+    port = parts.port  # raises ValueError for a non-numeric or out-of-range port
+    host = parts.hostname  # lower-cased, without IPv6 brackets
+    netloc = f"[{host}]" if ":" in host else host
+    if port is not None and port != _DEFAULT_PORTS[parts.scheme]:
+        netloc = f"{netloc}:{port}"
     path = parts.path.rstrip("/")
     if not path.endswith("/rpc"):
         path = f"{path}/rpc"
-    return urlunsplit((parts.scheme, parts.netloc, path, "", ""))
+    return urlunsplit((parts.scheme, netloc, path, "", ""))
 
 
 def compute_login_hash(
