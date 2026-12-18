@@ -55,6 +55,7 @@
     },
     "abort": {
       "already_configured": "This router is already configured.",
+      "already_in_progress": "This router is already being set up.",
       "cannot_verify_router": "The router at the configured address did not report its MAC address, so it can't be confirmed to be this router. The password was not changed.",
       "reauth_successful": "Password updated.",
       "reconfigure_successful": "Router connection updated.",

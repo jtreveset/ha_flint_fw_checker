@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Generator
 from dataclasses import replace
 from unittest.mock import AsyncMock, patch
@@ -588,3 +589,61 @@ async def test_reconfigure_onto_address_of_entry_without_mac(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
     assert entry.data[CONF_URL] == ROUTER_URL
+
+
+async def test_user_flow_retry_without_mac_clears_earlier_mac(
+    hass: HomeAssistant, mock_router: AsyncMock, mock_cloud: AsyncMock
+) -> None:
+    """A failed attempt on a router with a MAC must not label a later one."""
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    mock_cloud.side_effect = CannotConnect("no internet")
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], USER_INPUT)
+    assert result["errors"] == {"base": "cloud_unreachable"}
+
+    mock_cloud.side_effect = None
+    mock_router.return_value = replace(router_info(), mac=None)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {**USER_INPUT, CONF_HOST: "10.0.0.1"}
+    )
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id is None
+    assert result["data"][CONF_URL] == "http://10.0.0.1/rpc"
+
+
+@pytest.mark.parametrize("reported_mac", [None, ROUTER_MAC])
+async def test_user_flow_rechecks_after_cloud_validation(
+    hass: HomeAssistant,
+    mock_router: AsyncMock,
+    mock_cloud: AsyncMock,
+    reported_mac: str | None,
+) -> None:
+    """An entry for the router that appears during the cloud check wins."""
+    mock_router.return_value = replace(router_info(), mac=reported_mac)
+    cloud_started = asyncio.Event()
+    release_cloud = asyncio.Event()
+    cloud_result = mock_cloud.return_value
+
+    async def slow_cloud(*args):
+        cloud_started.set()
+        await release_cloud.wait()
+        return cloud_result
+
+    mock_cloud.side_effect = slow_cloud
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    pending = hass.async_create_task(
+        hass.config_entries.flow.async_configure(result["flow_id"], USER_INPUT)
+    )
+    await cloud_started.wait()
+
+    # Meanwhile another flow creates (or Reconfigure moves) an entry here.
+    if reported_mac is None:
+        _no_mac_entry().add_to_hass(hass)
+    else:
+        _entry().add_to_hass(hass)
+    release_cloud.set()
+
+    result = await pending
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert len(hass.config_entries.async_entries(DOMAIN)) == 1

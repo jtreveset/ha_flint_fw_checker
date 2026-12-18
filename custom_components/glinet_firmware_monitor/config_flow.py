@@ -180,17 +180,23 @@ class GlinetFirmwareConfigFlow(ConfigFlow, domain=DOMAIN):
                     verify_ssl,
                 )
                 if router is not None:
+                    # Without a MAC the entry gets no unique id (its entities
+                    # are keyed by the entry id) and is identified by address.
+                    # Setting None also clears a MAC from an earlier attempt.
+                    await self.async_set_unique_id(router.mac)
                     # Adding the same router again is a no-op: it must not
                     # silently rewrite the existing entry's address.
                     if router.mac:
-                        await self.async_set_unique_id(router.mac)
                         self._abort_if_unique_id_configured()
-                    # Without a MAC the entry gets no unique id (its entities
-                    # are keyed by the entry id) and is identified by address.
                     if _router_configured(self._async_current_entries(), url, router.mac):
                         return self.async_abort(reason="already_configured")
                     error = await _async_check_cloud(self.hass, router.model)
                 if error is None and router is not None:
+                    # Check again: another flow may have added or moved an entry
+                    # to this router while the cloud was being checked. Nothing
+                    # awaits between this check and creating the entry.
+                    if _router_configured(self._async_current_entries(), url, router.mac):
+                        return self.async_abort(reason="already_configured")
                     return self.async_create_entry(
                         title=model_display_name(router.model),
                         data={
