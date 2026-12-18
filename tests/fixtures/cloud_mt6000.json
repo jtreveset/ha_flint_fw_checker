@@ -1,0 +1,139 @@
+{
+  "code": 0,
+  "info": [
+    {
+      "model": "mt6000",
+      "version": "4.11.5",
+      "stage": "RELEASE",
+      "release_time": "2026-12-18 18:44:03",
+      "release_note": "<h1>V4.11.5</h1>\n<h2>Overview</h2>\n<p>This release includes Wi-Fi security fixes.</p>\n<h2>Bug Fixes</h2>\n<ul>\n<li><strong>Security</strong>: Patched vulnerabilities in the MediaTek wireless access point driver (mt_wifi) to improve WPA2/WPA3 connection security.</li>\n<li><strong>Security</strong>：Fixed an SQL injection issue in Clients Management and improved the security.</li>\n<li><strong>Repeater</strong>：Fixed an issue with reconnecting to the same upstream Wi-Fi network and getting an IP address.</li>\n</ul>\n",
+      "partner": null,
+      "download": [
+        {
+          "compileTime": "2026-12-16 20:33:14",
+          "link": "https://fw.gl-inet.com/firmware/mt6000/release/mt6000-4.11.5_release1-1229-1216-1797424394.bin",
+          "name": "mt6000-4.11.5_release1-1229-1216-1797424394.bin",
+          "sha256": "fceaeae36c707a8dc71b5c807ac6130f8b3a1f2da214079aed0d1e4785514514",
+          "size": 86212574,
+          "compile_time": 1797424394,
+          "last_modified_time": 1797424394
+        }
+      ]
+    },
+    {
+      "model": "mt6000",
+      "version": "4.11.5",
+      "stage": null,
+      "release_time": "2026-12-18 20:26:27",
+      "release_note": "<h1>V4.11.5</h1>\n<h2>Overview</h2>\n<p>This release fixes known issues.</p>\n<h2>Bug Fixes</h2>\n<ul>\n<li><strong>ExpressVPN</strong>：Fixed an issue where the login state could be lost and tunnels stuck in &quot;Connecting&quot;; token refresh is now hardened.</li>\n</ul>\n",
+      "partner": "ExpressVPN",
+      "download": [
+        {
+          "compileTime": "2026-12-16 20:33:14",
+          "link": "https://fw.gl-inet.com/firmware/mt6000/expressvpn/release/mt6000-4.11.5_release1-1229-1216-1797424394.bin",
+          "name": "mt6000-4.11.5_release1-1229-1216-1797424394.bin",
+          "sha256": "fceaeae36c707a8dc71b5c807ac6130f8b3a1f2da214079aed0d1e4785514514",
+          "size": 86212574,
+          "compile_time": 1797424394,
+          "last_modified_time": 1797424394
+        }
+      ]
+    },
+    {
+      "model": "mt6000",
+      "version": "4.11.5",
+      "stage": "TESTING",
+      "release_time": "2026-12-10 22:50:26",
+      "release_note": "<h1>V4.11.5</h1>\n<h2>Bug Fixes</h2>\n<ul>\n<li>Fixes an issue where, after upgrading to v4.11, the device could fail to reconnect to the same upstream Wi-Fi network and obtain an IP address.</li>\n</ul>\n",
+      "partner": null,
+      "download": [
+        {
+          "compileTime": "2026-12-10 20:23:25",
+          "link": "https://fw.gl-inet.com/firmware/mt6000/testing/mt6000-4.11.5_release1-1226-1210-1796905405.bin",
+          "name": "mt6000-4.11.5_release1-1226-1210-1796905405.bin",
+          "sha256": "bb6eef5f4a5e6c9a186b9e8efd1fbe5d34e4b527d494262e22c04711ddb20bd2",
+          "size": 86221722,
+          "compile_time": 1796905405,
+          "last_modified_time": 1796905405
+        }
+      ]
+    },
+    {
+      "model": "mt6000",
+      "version": "4.11.4",
+      "stage": "RELEASE",
+      "release_time": "2026-12-10 22:45:23",
+      "release_note": "<h1>V4.11.4</h1>\n<h2>Overview</h2>\n<p>This release fixes known issues.</p>\n<h2>Bug Fixes</h2>\n<ul>\n<li>Patched vulnerability vdb-submit-1112986 and hardened rtty security (unresolved in firmware 4.11.3).</li>\n</ul>\n",
+      "partner": null,
+      "download": [
+        {
+          "compileTime": "2026-12-10 14:46:52",
+          "link": "https://fw.gl-inet.com/firmware/mt6000/release/mt6000-4.11.4_release-1227-1210-1796885212.bin",
+          "name": "mt6000-4.11.4_release-1227-1210-1796885212.bin",
+          "sha256": "2dce689163095547ba32c7a9344910c466fab0bac090f9d1359e154fb60139fa",
+          "size": 86222355,
+          "compile_time": 1796885212,
+          "last_modified_time": 1796885212
+        }
+      ]
+    },
+    {
+      "model": "mt6000",
+      "version": "4.11.3",
+      "stage": "RELEASE",
+      "release_time": "2026-11-27 19:11:15",
+      "release_note": "<h1>V4.11.3</h1>\n<h2>Overview</h2>\n<p>This release fixes known issues.</p>\n<h2>Bug Fixes</h2>\n<ul>\n<li><strong>Mesh</strong>: Fixed an issue where Mesh logs could grow without limit and exhaust available space in /tmp.</li>\n<li><strong>AdGuard Home</strong>: Fixed an issue opening the AdGuard Home settings page from the admin panel over HTTPS.</li>\n</ul>\n",
+      "partner": null,
+      "download": [
+        {
+          "compileTime": "2026-11-27 11:16:29",
+          "link": "https://fw.gl-inet.com/firmware/mt6000/release/mt6000-4.11.3_release2-1226-1127-1795749389.bin",
+          "name": "mt6000-4.11.3_release2-1226-1127-1795749389.bin",
+          "sha256": "a582ca3e0f2babd39a7ca61743630f3dcaccf46e9855ab24db31a4b3821ab83c",
+          "size": 86201373,
+          "compile_time": 1795749389,
+          "last_modified_time": 1795749389
+        }
+      ]
+    },
+    {
+      "model": "mt6000",
+      "version": "4.11.0",
+      "stage": "SNAPSHOT",
+      "release_time": "2026-12-18 00:37:57",
+      "release_note": "<h2>Overview</h2>\n<p>This is a snapshot firmware, generated by the automatic compiler on a daily basis, please use it with caution.</p>\n<h2>New Features</h2>\n<ul>\n<li>2026-12-16: expose MTK air monitor slots to Lua</li>\n<li>2026-12-15: support bn3600</li>\n<li>2026-12-15: support bn3600</li>\n<li>2026-12-15: support bn3600</li>\n<li>2026-12-09: exclude built-in Guest and IoT on MT5000</li>\n<li>2026-12-08: supported Tailscale zone selection and policy routing</li>\n<li>2026-12-08: support application routing and unified VPN tunnels.</li>\n<li>2026-12-08: support application DNS marking.</li>\n<li>2026-12-08: support OpenVPN profile preview and provider preparation.</li>\n<li>2026-12-08: save multi-profile state through tunnel APIs.</li>\n<li>2026-12-03: add dfs scan state.</li>\n</ul>\n<h2>Bug Fixes</h2>\n<ul>\n<li>2026-12-16: recover station authorization after WLD startup</li>\n<li>2026-12-16: keep the repeater timeout on stale wakeups.</li>\n<li>2026-12-16: drop root uid for NAS share accounts and require admin for share user management.</li>\n<li>2026-12-16: bind share_id and file names in NAS SQLite queries to prevent SQL injection.</li>\n<li>2026-12-15: compile error for new model</li>\n<li>2026-12-15: Fix the issue of guest wifi ifname missing</li>\n<li>2026-12-15: Fix the issue of disordered relay process</li>\n<li>2026-12-15: Correct the network recovery counter to trigger recovery as expected.</li>\n<li>2026-12-14: remove the UI-only restriction from the node management channel comment</li>\n<li>2026-12-11: fixed DHCP failures when switching to AP mode.</li>\n<li>2026-12-10: When repairing aggregated data, the instantaneous memory is too large.</li>\n<li>2026-12-09: remove shared locking from existing client APIs.</li>\n<li>2026-12-09: handle missing fixed subnets during VLAN configuration</li>\n<li>2026-12-08: whitelist the l1profile fields that reach a shell.</li>\n<li>2026-12-08: stop provider tunnels before logout.</li>\n<li>2026-12-08: run ddns ip_script without eval to block command injection.</li>\n<li>2026-12-08: reuse disabled VPN instances during failover.</li>\n<li>2026-12-08: handle empty tunnel stop results during logout.</li>\n<li>2026-12-08: fix the GoodPAS page display err.</li>\n<li>2026-12-08: fall through unavailable VPN policies.</li>\n<li>2026-12-08: bound NAS stack buffer copies in copy-exe and diskmanager.</li>\n<li>2026-12-08:</li>\n<li>2026-12-07: prevented repeater disconnects during cross-band MLO reloads.</li>\n<li>2026-12-07: fixed the issue where the AP isolation did not reset when the LAN subnet was reset after 4 seconds.</li>\n<li>2026-12-07: fixed the issue is the wi-fi security placeholder appears in chinese on english pages</li>\n<li>2026-12-07: fixed br-lan addr change to debug ip.</li>\n<li>2026-12-07: configured the PSK suites advertised by the AP.</li>\n<li>2026-12-07: clear stale no-update status when newer firmware is available.</li>\n<li>2026-12-07: Fix configuration file permissions.</li>\n<li>2026-12-06: fix the label position err.</li>\n<li>2026-12-05: fixed the GLC process crash caused by calling internal helper functions through RPC</li>\n<li>2026-12-04: whitelist mptcp endpoint flags before shell use</li>\n<li>2026-12-04: verify TLS on NordVPN downloads.</li>\n<li>2026-12-04: validate tor country codes to prevent shell injection.</li>\n<li>2026-12-04: validate the IPv4 base route pushed by the OpenVPN peer.</li>\n<li>2026-12-04: reject invalid NordVPN hostnames.</li>\n<li>2026-12-04: preserved IPRB on cloud binding updates</li>\n<li>2026-12-04: optimize the goodpas display.</li>\n<li>2026-12-04: harden ddns update_script whitelist in send_update</li>\n<li>2026-12-04: fixed the issue is the sms sim label wrapping with long phone numbers</li>\n<li>2026-12-04: fixed ATP power restore for MLO.</li>\n<li>2026-12-04: drop the shell when removing stored wg-server routes.</li>\n<li>2026-12-04: avoided unnecessary IPRB restarts</li>\n<li>2026-12-04: anchor s2s key and address patterns.</li>\n<li>2026-12-03: separate MT7981/MT7986 repeater mode from MAP backhaul</li>\n<li>2026-12-03: returned actual WLD VAP binding results.</li>\n<li>2026-12-03: expose adg_override_vpn in dns.get_config</li>\n</ul>\n",
+      "partner": null,
+      "download": [
+        {
+          "compileTime": "2026-12-18 00:35:17",
+          "link": "https://fw.gl-inet.com/firmware/mt6000/snapshot/mt6000-4.11.0-1252-1218-1797525317.bin",
+          "name": "mt6000-4.11.0-1252-1218-1797525317.bin",
+          "sha256": "5eae760cd229d22dfa93081c61631a6af2040b1c01b25cd198f4cb517bb418d9",
+          "size": 87515405,
+          "compile_time": 1797525317,
+          "last_modified_time": 1797525317
+        }
+      ]
+    },
+    {
+      "model": "mt6000",
+      "version": "4.11.0",
+      "stage": "RELEASE",
+      "release_time": "2026-09-28 19:25:42",
+      "release_note": "<h1>V4.11.0</h1>\n<h2>Overview</h2>\n<p>This release introduces new Mesh, GL.iNet Account, network monitoring, security, and VLAN features, alongside major enhancements to DNS, VPN, SQM, QoS, and traffic statistics.</p>\n<h2>New Features</h2>\n<ul>\n<li><strong>Network Quality</strong>: Adds GL.iNet Score, latency/jitter/packet loss metrics, real-time rate display, active speed tests, and Bufferbloat grading.</li>\n<li><strong>Security Scan</strong>: Scans Wi-Fi safety, WAN exposure, app security, and firmware status; provides a security score, risk list, and quick fixes.</li>\n<li><strong>VLAN</strong>: Adds native VLAN support based on IEEE 802.1Q for logical network segmentation, enhancing isolation and resource management efficiency.</li>\n<li><strong>UPnP</strong>: Adds global UPnP controls and supports toggle switches, automatic mapping lists, and manual deletion.</li>\n<li><strong>Mesh</strong>: Adds EasyMesh-compliant networking using local Mesh Nodes.</li>\n<li><strong>GL.iNet Account</strong>: Introduces a centralized profile page for viewing and managing GL.iNet account services.</li>\n</ul>\n<h2>Optimizations &amp; Enhancements</h2>\n<ul>\n<li><strong>DNS</strong>: Introduces a centralized DNS dashboard for WAN, VPN, Manual, and Encrypted DNS with clear active-status indicators.</li>\n<li><strong>VPN</strong>: Expands VPN capabilities with MFA support for Surfshark and Windscribe, and integrates X-VPN with AmneziaWG 2.0 obfuscation support.</li>\n<li><strong>SQM</strong>: Improves multi-WAN, guest network, IoT, and VLAN handling; rules now auto-sync queues and AutoRate instances upon interface changes.</li>\n<li><strong>QoS</strong>: Unifies configuration entry, adds mutually exclusive policy modes, and optimizes UDP small-packet prioritization for Gaming mode.</li>\n<li><strong>Data Statistics</strong>: Upgrades traffic visibility with client filtering, bar charts, and pie charts.</li>\n<li><strong>GoodPAS</strong>: Renames AstroWarp to GoodPAS.</li>\n<li><strong>GoodCloud</strong>: Streamlines the account binding process and adds an option to clear cloud account data during a factory reset.</li>\n<li><strong>VPN</strong>: Adds IP address and DNS conflict detection for cascaded VPN configurations.</li>\n</ul>\n",
+      "partner": null,
+      "download": [
+        {
+          "compileTime": "2026-09-24 16:27:04",
+          "link": "https://fw.gl-inet.com/firmware/mt6000/release/mt6000-4.11.0_release3-1147-0924-1790238424.bin",
+          "name": "mt6000-4.11.0_release3-1147-0924-1790238424.bin",
+          "sha256": "4004632eaf516fd2844be0e5595b6e4171d243181ff49b81569b986c79007dae",
+          "size": 83146618,
+          "compile_time": 1790238424,
+          "last_modified_time": 1790238424
+        }
+      ]
+    }
+  ],
+  "msg": ""
+}
