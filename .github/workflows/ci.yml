@@ -1,27 +1,60 @@
 name: CI
 
+# Runs on pushes to the default branch and on pull requests targeting it.
+# Both names are listed: the repository currently uses `master`, and this keeps
+# working unchanged if the default branch is renamed to `main`.
 on:
   push:
-    branches: [master]
+    branches: [main, master]
   pull_request:
+    branches: [main, master]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+# Cancel superseded runs for the same branch / pull request.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  tests:
+  lint:
+    name: Lint (ruff)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - run: pip install -r requirements_test.txt ruff
-      - run: ruff check . && ruff format --check .
-      - run: pytest -q
+      - name: Install ruff
+        run: pip install ruff==0.17.8
+      - name: Ruff check
+        run: ruff check --output-format=github .
+      - name: Ruff format
+        run: ruff format --check --diff .
+
+  tests:
+    name: Tests (pytest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements_test.txt
+      - name: Install test dependencies
+        run: pip install -r requirements_test.txt
+      - name: Run pytest
+        run: pytest -q
 
   hassfest:
+    name: Validate (hassfest)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: home-assistant/actions/hassfest@master

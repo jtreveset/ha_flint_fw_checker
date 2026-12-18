@@ -317,8 +317,12 @@ tests/
 
 The tests use
 [pytest-homeassistant-custom-component](https://github.com/MatthewFlamm/pytest-homeassistant-custom-component),
-so they run without a real router or Home Assistant install. CI (GitHub Actions) runs ruff,
-pytest and Home Assistant's `hassfest` validation on every push and pull request.
+so they run without a real router or Home Assistant install.
+
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs three GitHub Actions jobs:
+ruff lint/format, pytest, and Home Assistant's `hassfest` validation. They run on every push to
+the default branch and on every pull request that targets it. The workflow can also be started
+by hand from the **Actions** tab.
 
 To try changes in a real Home Assistant instance, copy or symlink
 `custom_components/glinet_firmware_monitor` into that instance's `custom_components/` folder and
