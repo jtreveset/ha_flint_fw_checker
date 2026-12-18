@@ -112,6 +112,7 @@ The result should look like this:
         ├── const.py
         ├── coordinator.py
         ├── entity.py
+        ├── icons.json
         ├── manifest.json
         ├── sensor.py
         ├── update.py
