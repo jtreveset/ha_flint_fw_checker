@@ -272,7 +272,7 @@ If you'd rather see it in the Home Assistant UI, replace the notify action with:
       notification_id: flint2_firmware
       title: GL.iNet firmware update
       message: >
-        Stable firmware {{ state_attr('update.flint_2_firmware', 'latest_version') }} is available.
+        Stable firmware {{ version }} is available.
 ```
 
 ## Updating and uninstalling
@@ -300,10 +300,11 @@ scheduled check the integration retries every hour. Two exceptions:
 
 - If the very first check when Home Assistant starts fails, Home Assistant retries setting up the
   integration on its own schedule.
-- If the router rejects the password **3 times without a successful check in between** (at the
-  hourly retry, at least two hours apart), or when Home Assistant starts, polling stops. Other
-  failures in between, such as the router being unreachable, neither count nor reset the tally. Home Assistant then shows a
-  *re-authentication* prompt under **Settings → Devices & services**. A single rejection only
+- If the router rejects the password **3 times without a successful check in between** (with the
+  hourly retry, this takes at least two hours), or when Home Assistant starts, polling stops and
+  Home Assistant shows a *re-authentication* prompt under **Settings → Devices & services**.
+  Other failures in between, such as the router being unreachable, neither count nor reset the
+  tally. A single rejection only
   triggers a retry, because GL.iNet occasionally rejects a correct password. It doesn't retry
   further, because GL.iNet blocks clients after repeated failed logins.
 
