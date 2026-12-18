@@ -1,6 +1,51 @@
+# --- Python -------------------------------------------------------------
 __pycache__/
 *.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+pip-wheel-metadata/
+
+# Virtual environments
 .venv/
+venv/
+env/
+.python-version
+
+# --- Tooling caches -----------------------------------------------------
 .pytest_cache/
 .ruff_cache/
+.mypy_cache/
+.pyright/
+.tox/
+.nox/
+
+# Coverage
 .coverage
+.coverage.*
+coverage.xml
+htmlcov/
+
+# --- Local Home Assistant dev instance ----------------------------------
+# If you run `hass -c config` from the repo root for manual testing, keep
+# that instance (and any credentials it stores) out of git.
+/config/
+secrets.yaml
+*.db
+*.db-shm
+*.db-wal
+home-assistant.log*
+
+# Local environment / secrets
+.env
+.env.*
+
+# --- Editors and OS -----------------------------------------------------
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+Thumbs.db
