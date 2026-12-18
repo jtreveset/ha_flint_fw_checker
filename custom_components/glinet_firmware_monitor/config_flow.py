@@ -37,6 +37,7 @@ from .api import (
     CannotConnect,
     InvalidAuth,
     InvalidResponse,
+    LoginBlocked,
     NoStableFirmware,
     RouterInfo,
     SessionError,
@@ -71,6 +72,8 @@ async def _async_check_router(
         ).async_get_router_info()
     except InvalidAuth:
         return None, "invalid_auth"
+    except LoginBlocked:
+        return None, "login_blocked"
     except CannotConnect:
         return None, "cannot_connect"
     except (InvalidResponse, SessionError):

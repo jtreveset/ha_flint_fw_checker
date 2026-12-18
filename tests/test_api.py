@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Callable
 import copy
 import hashlib
+import shutil
+import subprocess
 from typing import Any
 
 from aiohttp import ClientSession, web
@@ -16,6 +18,7 @@ from custom_components.glinet_firmware_monitor.api import (
     GlinetRouterClient,
     InvalidAuth,
     InvalidResponse,
+    LoginBlocked,
     NoStableFirmware,
     SessionError,
     build_rpc_url,
@@ -200,6 +203,25 @@ def test_login_hash_composition(hash_method: str) -> None:
     )
 
 
+@pytest.mark.skipif(shutil.which("openssl") is None, reason="needs openssl")
+def test_login_hash_matches_openssl_md5_crypt() -> None:
+    """md5-crypt cross-checked against an independent implementation (OpenSSL)."""
+    crypted = subprocess.run(
+        ["openssl", "passwd", "-1", "-salt", "abcdefgh", "example"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    assert crypted.startswith("$1$abcdefgh$")
+    expected = hashlib.md5(f"root:{crypted}:nonce123".encode()).hexdigest()
+    assert (
+        compute_login_hash(
+            username="root", password="example", alg=1, salt="abcdefgh", nonce="nonce123"
+        )
+        == expected
+    )
+
+
 @pytest.mark.parametrize(
     ("alg", "salt", "hash_method"),
     [(2, "abcdefgh", "md5"), (1, "bad$salt", "md5"), (1, "abcdefgh", "sha1")],
@@ -331,6 +353,20 @@ async def test_router_client_wrong_password(aiohttp_server: Any, socket_enabled:
     url = await _start(aiohttp_server, FakeRouter("example"))
     with pytest.raises(InvalidAuth):
         await _info(url, password="wrong")
+
+
+async def test_router_client_login_blocked(aiohttp_server: Any, socket_enabled: None) -> None:
+    """-32003: too many failed logins. Not a credential error, not a bad response."""
+    router = FakeRouter(
+        "example",
+        overrides={
+            "login": lambda _: err(
+                -32003, "Login failed too many times, please try again in 5 minutes"
+            )
+        },
+    )
+    with pytest.raises(LoginBlocked):
+        await _info(await _start(aiohttp_server, router))
 
 
 async def test_router_client_session_rejected_after_login(

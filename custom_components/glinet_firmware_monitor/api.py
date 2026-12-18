@@ -30,6 +30,9 @@ CLOUD_TIMEOUT = aiohttp.ClientTimeout(total=30)
 # denied": during challenge/login that is a credential problem, afterwards it
 # is a session/permission problem.
 _ACCESS_DENIED_CODES = frozenset({-1, -32000})
+# "Login failed too many times, please try again in 5 minutes" (same code as
+# gli4py's LockoutError).
+_LOCKED_OUT_CODE = -32003
 _LOGIN_METHODS = frozenset({"challenge", "login"})
 
 _VERSION_RE = re.compile(r"^\d+(?:\.\d+)*$")
@@ -48,6 +51,10 @@ class CannotConnect(GlinetError):
 
 class InvalidAuth(GlinetError):
     """The router rejected the credentials during login."""
+
+
+class LoginBlocked(GlinetError):
+    """The router temporarily refuses logins after too many failed attempts."""
 
 
 class SessionError(GlinetError):
@@ -232,6 +239,8 @@ class GlinetRouterClient:
                 raise InvalidResponse(f"{method}: malformed JSON-RPC error")
             code = error.get("code")
             message = _short(error.get("message") or "")
+            if code == _LOCKED_OUT_CODE and method in _LOGIN_METHODS:
+                raise LoginBlocked(f"{method}: {message or 'too many failed logins'}")
             if code in _ACCESS_DENIED_CODES:
                 if method in _LOGIN_METHODS:
                     raise InvalidAuth(f"{method}: {message or 'access denied'}")

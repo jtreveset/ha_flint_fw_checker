@@ -283,7 +283,8 @@ If you'd rather see it in the Home Assistant UI, replace the notify action with:
 | Message during setup | What to check |
 | --- | --- |
 | *Cannot reach the router* | Is the address right, and can the Home Assistant host reach it? In Docker, make sure the container can reach your LAN (with `network_mode: host` or a bridge that routes to it). |
-| *The router rejected the username or password* | Use `root` and the admin panel password. After several failed attempts GL.iNet blocks logins for a while; wait a few minutes. |
+| *The router rejected the username or password* | Use `root` and the admin panel password. |
+| *The router is temporarily blocking logins* | Too many failed logins (from anywhere, not only Home Assistant). GL.iNet blocks logins for about 5 minutes; wait and try again. |
 | *The device did not answer like a GL.iNet router on firmware 4.x* | The address points at something else, or the router runs firmware 3.x, which isn't supported. |
 | *GL.iNet's firmware server could not be reached* | Home Assistant has no internet access, or DNS/firewall blocks `firmware-api.gl-inet.com`. |
 | *GL.iNet's firmware server sent an unexpected response* | GL.iNet's API changed or had a temporary problem. Try again later; if it persists, open an issue. |
@@ -295,9 +296,11 @@ scheduled check the integration retries every hour. Two exceptions:
 
 - If the very first check when Home Assistant starts fails, Home Assistant retries setting up the
   integration on its own schedule.
-- If the router rejects the password, polling stops, and Home Assistant shows a
-  *re-authentication* prompt under **Settings → Devices & services**. It doesn't keep retrying,
-  because GL.iNet locks out clients after repeated failed logins.
+- If the router rejects the password on **3 checks in a row** (about two hours apart at the
+  hourly retry), or when Home Assistant starts, polling stops. Home Assistant then shows a
+  *re-authentication* prompt under **Settings → Devices & services**. A single rejection only
+  triggers a retry, because GL.iNet occasionally rejects a correct password. It doesn't retry
+  further, because GL.iNet blocks clients after repeated failed logins.
 
 To see more detail, enable debug logging, either from the integration page (**⋮ → Enable debug
 logging**) or in `configuration.yaml`:
@@ -343,6 +346,9 @@ Each check then logs the model, the installed version and the latest stable vers
 - **Same-version re-spins.** GL.iNet sometimes re-publishes a version with a new build (for
   example `4.11.3` *release1* → *release2*). Only version numbers are compared, so a re-spin
   doesn't trigger a notification.
+- **Betas of the same version.** If you run a beta (for example `4.11.5` *testing*) and GL.iNet
+  later publishes the stable `4.11.5`, the versions are equal, so no update is reported. The
+  router's build type isn't compared, because GL.iNet doesn't document its values.
 - **One comparison rule.** The same numeric rule (trailing zeros ignored) picks the latest cloud
   release and decides whether the update entity is on, so they can't disagree.
 - **Router identity.** When the router reports its MAC address, every check confirms the same

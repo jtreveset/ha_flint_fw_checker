@@ -27,6 +27,7 @@ from .const import (
     CONF_SCAN_INTERVAL_HOURS,
     DEFAULT_SCAN_INTERVAL_HOURS,
     DOMAIN,
+    MAX_CONSECUTIVE_AUTH_FAILURES,
     RETRY_INTERVAL,
 )
 
@@ -75,6 +76,7 @@ class GlinetFirmwareCoordinator(DataUpdateCoordinator[FirmwareData]):
         # Entries are keyed by the router's MAC when it reports one; otherwise
         # by URL, and then the router's identity cannot be checked.
         self._expected_mac = normalize_mac(entry.unique_id)
+        self._auth_failures = 0
 
     async def async_set_normal_interval(self, interval: timedelta) -> None:
         """Apply a new check interval without reloading the entry."""
@@ -89,12 +91,23 @@ class GlinetFirmwareCoordinator(DataUpdateCoordinator[FirmwareData]):
         try:
             router = await self._router.async_get_router_info()
         except InvalidAuth as err:
-            # Stops polling and asks the user to re-enter the password, rather
-            # than hammering the router (which locks out after failed logins).
-            raise ConfigEntryAuthFailed(f"Router rejected the login: {err}") from err
+            # GL.iNet occasionally rejects a correct password, so while polling
+            # only ask for a new one after several consecutive rejections (an
+            # hour apart), then stop rather than risk locking the router. At
+            # setup ask immediately: setup retries create a new coordinator, so
+            # counting there would retry a wrong password indefinitely.
+            self._auth_failures += 1
+            if self.data is None or self._auth_failures >= MAX_CONSECUTIVE_AUTH_FAILURES:
+                raise ConfigEntryAuthFailed(f"Router rejected the login: {err}") from err
+            self._retry_soon()
+            raise UpdateFailed(
+                f"Router rejected the login ({self._auth_failures}/"
+                f"{MAX_CONSECUTIVE_AUTH_FAILURES} before asking for the password): {err}"
+            ) from err
         except GlinetError as err:
             self._retry_soon()
             raise UpdateFailed(f"Could not read firmware from router: {err}") from err
+        self._auth_failures = 0
 
         if self._expected_mac and router.mac and router.mac != self._expected_mac:
             # The address now leads to a different GL.iNet device (DHCP/DNS

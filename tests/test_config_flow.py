@@ -25,6 +25,7 @@ from custom_components.glinet_firmware_monitor.api import (
     CannotConnect,
     InvalidAuth,
     InvalidResponse,
+    LoginBlocked,
     NoStableFirmware,
     SessionError,
 )
@@ -100,6 +101,7 @@ async def test_user_flow_without_mac_uses_url(
     ("router_error", "cloud_error", "expected"),
     [
         (InvalidAuth("nope"), None, "invalid_auth"),
+        (LoginBlocked("too many"), None, "login_blocked"),
         (CannotConnect("down"), None, "cannot_connect"),
         (InvalidResponse("html"), None, "invalid_response"),
         (SessionError("denied"), None, "invalid_response"),

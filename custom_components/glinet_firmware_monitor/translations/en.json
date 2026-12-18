@@ -26,13 +26,14 @@
     },
     "error": {
       "cannot_connect": "Cannot reach the router. Check the address (if the router redirects to https://, enter the https:// address).",
+      "cloud_invalid_response": "Logged in to the router, but GL.iNet's firmware server sent an unexpected response. Try again later.",
       "cloud_unreachable": "Logged in to the router, but GL.iNet's firmware server could not be reached. Check Home Assistant's internet access and try again.",
       "invalid_auth": "The router rejected the username or password.",
       "invalid_host": "That does not look like a valid router address.",
       "invalid_response": "The device did not answer like a GL.iNet router on firmware 4.x.",
-      "unsupported_model": "GL.iNet publishes no stable firmware for this router model.",
+      "login_blocked": "The router is temporarily blocking logins after too many failed attempts. Wait about 5 minutes and try again.",
       "unknown": "Unexpected error; see the Home Assistant log.",
-      "cloud_invalid_response": "Logged in to the router, but GL.iNet's firmware server sent an unexpected response. Try again later."
+      "unsupported_model": "GL.iNet publishes no stable firmware for this router model."
     },
     "abort": {
       "already_configured": "This router is already configured.",

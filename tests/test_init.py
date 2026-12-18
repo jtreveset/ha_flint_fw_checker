@@ -223,3 +223,38 @@ async def test_session_error_retries_without_reauth(
     assert hass.states.get(UPDATE).state == STATE_UNAVAILABLE
     assert entry.runtime_data.update_interval == timedelta(hours=1)
     assert not hass.config_entries.flow.async_progress()
+
+
+async def test_polling_asks_for_password_after_repeated_rejections(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_router: AsyncMock,
+    mock_cloud: AsyncMock,
+) -> None:
+    """One rejected login (GL.iNet does that spuriously) must not prompt for the password."""
+    entry = await _setup(hass)
+
+    async def tick(hours: int) -> None:
+        freezer.tick(timedelta(hours=hours))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    mock_router.side_effect = InvalidAuth("Access denied")
+    await tick(24)
+    await tick(1)
+    assert hass.states.get(UPDATE).state == STATE_UNAVAILABLE
+    assert not hass.config_entries.flow.async_progress()
+
+    # A success resets the count.
+    mock_router.side_effect = None
+    await tick(1)
+    assert hass.states.get(UPDATE).state == STATE_ON
+
+    mock_router.side_effect = InvalidAuth("Access denied")
+    await tick(24)
+    await tick(1)
+    assert not hass.config_entries.flow.async_progress()
+    await tick(1)
+    flows = hass.config_entries.flow.async_progress()
+    assert [f["context"]["source"] for f in flows] == [SOURCE_REAUTH]
+    assert entry.state is ConfigEntryState.LOADED
