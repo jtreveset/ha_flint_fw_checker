@@ -108,6 +108,11 @@ The result should look like this:
     └── glinet_firmware_monitor/
         ├── __init__.py
         ├── api.py
+        ├── brand/
+        │   ├── dark_icon.png
+        │   ├── dark_icon@2x.png
+        │   ├── icon.png
+        │   └── icon@2x.png
         ├── config_flow.py
         ├── const.py
         ├── coordinator.py
@@ -210,9 +215,13 @@ device's firmware. Use **Reconfigure** to enter the router's current address. Th
 the MAC address, so it only applies to entries identified by MAC, which is the normal case.
 Entries for a router that never reported a MAC can't be verified.
 
-The entities use router icons. The integration has no logo in Home Assistant's
-[brands repository](https://github.com/home-assistant/brands), so the integration page shows a
-generic placeholder instead of a logo.
+The entities use router icons. The integration ships its own icon in `brand/`: original
+artwork in GL.iNet's colours (a four-antenna router with an update arrow, not GL.iNet's logo),
+with a lighter variant for dark themes. Home Assistant 2026.3 and later show it on the
+integration page and in the firmware update dialog. Older versions only take logos from Home
+Assistant's [brands repository](https://github.com/home-assistant/brands), which has none for
+this integration: the integration page shows a generic placeholder, and the update dialog shows
+the router icon instead.
 
 Your entity ids may differ, for example if you renamed the device. Look them up under
 **Settings → Devices & services → GL.iNet Firmware Monitor**.
@@ -422,6 +431,10 @@ custom_components/glinet_firmware_monitor/
   sensor.py        diagnostic sensors
   entity.py        shared device info
   icons.json       entity icons
+  brand/           integration icon, light and dark (256 px and 512 px), drawn by
+                   scripts/draw_brand_icon.py
+scripts/
+  draw_brand_icon.py   regenerates brand/ (needs Pillow, which Home Assistant installs)
 tests/
   fixtures/cloud_mt6000.json   trimmed real response of GL.iNet's firmware API
   test_api.py                  parser, login hash, fake-router client tests

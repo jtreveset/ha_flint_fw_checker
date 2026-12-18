@@ -10,6 +10,7 @@ from homeassistant.components.update import (
     UpdateEntity,
     UpdateEntityFeature,
 )
+from homeassistant.const import MAJOR_VERSION, MINOR_VERSION
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -19,6 +20,9 @@ from .coordinator import GlinetFirmwareConfigEntry, GlinetFirmwareCoordinator
 from .entity import GlinetFirmwareEntity
 
 PARALLEL_UPDATES = 0
+
+# First Home Assistant version that serves custom integrations' brand/ images.
+_LOCAL_BRANDS_VERSION = (2026, 3)
 
 
 async def async_setup_entry(
@@ -45,12 +49,16 @@ class GlinetFirmwareUpdate(GlinetFirmwareEntity, UpdateEntity):
 
     @property
     def entity_picture(self) -> str | None:
-        """No picture, so the frontend shows the entity icon instead.
+        """The integration's brand icon, where Home Assistant can serve it.
 
-        Update entities default to the integration's image on
-        brands.home-assistant.io, which has none for this custom integration
-        and shows an "icon not available" placeholder.
+        From 2026.3 the default is the integration's own brand/icon.png, served
+        locally. Before that it is brands.home-assistant.io, which has no image
+        for this custom integration and shows an "icon not available"
+        placeholder, so there is no picture and the frontend shows the entity
+        icon instead.
         """
+        if (MAJOR_VERSION, MINOR_VERSION) >= _LOCAL_BRANDS_VERSION:
+            return super().entity_picture
         return None
 
     @property
